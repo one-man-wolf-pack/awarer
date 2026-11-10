@@ -47,82 +47,42 @@ locally.
 
 ## Using awa
 
-awa is optional here. A command wrapped by `awa run` also runs as the plain Go or
-Just command on its own; without an installed `awa`, drop the wrapper, skip the
-checkpoint and evidence steps, and keep the Git review and the check itself.
-The installed binary's help describes that exact version (`awa help agents`,
-`awa help topics`).
-
-Read the dashboard before a review, then anchor the work to a checkpoint and keep
-the full id it prints:
+awa is optional: every wrapped command also runs as the plain Go/Just command. Without
+`awa`, drop the wrapper and the checkpoint/evidence steps; keep the Git review and the
+check. The installed binary's `awa help agents` describes that exact version.
 
 ```bash
-awa status
-awa checkpoint -m "before <task>"
-awa changes <checkpoint-id>..now
-awa diff <checkpoint-id>..now
+awa status                                  # dashboard first
+awa checkpoint -m "before <task>"           # keep the printed id; `latest` is shared and moves
+awa changes <id>..now; awa diff <id>..now   # focused memory, not a full review: also read git status/diff
+awa run ls; awa run ls --near               # reuse a valid result before rerunning
+awa run --stdin null --display tail:200 -- go test ./internal/app/run -run '^TestCommandMatches$'
+awa run --record --stdin null --display tail:200 -- just site
+awa run show <run-id> --tail 500            # recover output instead of rerunning
 ```
 
-`latest` is shared local state and moves when anyone else checkpoints; an explicit
-id does not. A checkpoint delta is focused memory, not proof that all pending work
-was reviewed: before acceptance, also read the complete `git status` and
-`git diff`.
-
-Verify with the narrowest check that covers the change. The native command stands
-on its own:
-
-```bash
-go test ./internal/app/run -run '^TestCommandMatches$'
-```
-
-Wrap it when the output should be retained as inspectable evidence:
-
-```bash
-awa run --record --stdin null --display tail:200 -- go test ./internal/app/run -run '^TestCommandMatches$'
-awa run show <run-id> --tail 500
-```
-
-- **Record or cache.** `--record` always executes and never publishes a reusable
-  hit: use it for builds, generators, formatters, and any check whose output is
-  the evidence. Drop it (`awa run --stdin null -- just check`) only where a replayed
-  result still supports the claim. A cache miss alone does not invalidate earlier
-  evidence; `awa run explain -- <command>` names the reason, and a real input is
-  never excluded to win a hit. A selection that ran no test is not proof.
-- **Stdin.** A piped or redirected stdin, which is what an agent harness usually
-  hands awa, reaches the command and makes the run non-reusable. `--stdin null` is
-  only for commands that read no input; never use it to silence one that does.
-- **Environment.** A wrapped command gets awa's baseline plus the names in
-  `[run].env_allowlist` of the committed `awa.toml`; anything else is dropped
-  without a message, so `FOO=1 awa run -- <command>` runs without `FOO`. A newly
-  needed variable is a policy change to propose, not a local workaround.
-  `awa config effective` shows what applies. `.awaignore`, not `.gitignore`, is
-  scan policy.
-- **Privacy.** `.awa/` is private local evidence and is never committed. Output
-  and argv are stored verbatim, so wrapped commands must not print secrets or take
-  them as arguments. Checkpoints cover untracked and gitignored files; a
-  secret-bearing file needs its `.awaignore` or hash-only entry before it exists,
-  because later exclusion does not remove stored bytes (`awa help privacy`).
-- **Findings before repairs.** `awa doctor` (exit 5 means findings, not failure),
-  `awa run audit`, `awa gc --dry-run`, and `awa restore <checkpoint-id> -- <path>`
-  only inspect. `awa doctor --repair`, `awa gc`, `awa run rm`, `awa restore --apply`,
-  and any config change delete or alter evidence or the worktree: propose them with
-  their findings and leave the decision to the maintainer.
-
-Use `--record` for a fresh execution. Keep the project and printed run ID,
-especially on failure. Find earlier executions with `awa run log --command "<text>"`;
-`run ls` and `run explain` assess current reuse, not execution history. Read
-`awa run show <run-id> --tail <n>` before rerunning just to recover output; plain
-`show` is metadata. A tail is not the full capture, which may be truncated,
-disabled or expired; keep a native log and exit status when awa is unsuitable.
-
-Run observations keep input hashes, not input bytes. Only when later inspection
-needs an experiment's inputs, make the change, then preserve that exact state in a
-content-retaining checkpoint or safe fixture before executing; a pre-change baseline
-does not contain it. Cite the project, run and checkpoint IDs together. Excluded,
-protected and hash-only paths retain no bytes; never weaken privacy to capture
-them. See `awa help workflows`.
-
-`awa help validation` covers opt-in result-only policies and external identity probes.
-A replay recreates no artifacts. Do not change policy or authorize probes just to get
-a hit. Diagnostics never execute probes: `incomplete` / `unassessed` is not a hit or a
-proved miss.
+- **Cache by default.** Deterministic checks (`go test`, vet, lint, `just check`) run in
+  cache mode so a repeat is a hit. `--record` always executes and is never reusable:
+  only for builds, generators, formatters, mutating commands, or when fresh output is
+  itself the evidence. On a surprising miss, `awa run explain --stdin null -- <cmd>`;
+  never exclude a real input to win a hit. A selection that ran no test is not proof.
+- **Stdin.** The harness pipes stdin, which makes every run `stdin-not-keyed`. Pass
+  `--stdin null` to commands that read no input; never to one that does.
+- **Environment.** A wrapped command sees awa's baseline plus `[run].env_allowlist` in
+  `awa.toml`; other variables are silently dropped (`FOO=1 awa run -- …` loses `FOO`).
+  A new variable is a policy proposal. `.awaignore`, not `.gitignore`, is scan policy.
+- **Privacy.** `.awa/` is never committed. Output and argv are stored verbatim: no
+  secrets in either. Checkpoints include untracked/gitignored files, so a secret needs
+  its `.awaignore` or hash-only entry before it exists (`awa help privacy`).
+- **Inputs.** Runs keep input hashes, not bytes. When an experiment's input must stay
+  readable, checkpoint that exact state before running and cite project, run and
+  checkpoint ids together (`awa help workflows`).
+- **History.** `awa run log --command "<text>"` finds past executions; `run ls`/`explain`
+  only assess current reuse. A tail is not the full capture.
+- **Findings before repairs.** `awa doctor` (exit 5 = findings), `run audit`,
+  `gc --dry-run` and `restore <id> -- <path>` only inspect. `doctor --repair`, `gc`,
+  `run rm`, `restore --apply` and config changes alter evidence or the worktree:
+  propose them with findings; the maintainer decides.
+- **Validation.** Result-only policies and identity probes are opt-in
+  (`awa help validation`); a replay recreates no artifacts, and `incomplete`/`unassessed`
+  is neither a hit nor a proved miss. Never change policy just to get a hit.

@@ -13,4 +13,5 @@ coverage.txt
 # included.
 /.wrangler/
 /.claude/settings.local.json
+/.claude/scheduled_tasks.lock
 /.awa-integrations.local.md
