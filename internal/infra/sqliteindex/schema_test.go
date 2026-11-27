@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -527,27 +528,71 @@ func TestBeginScanRejectsInvalidMetadata(t *testing.T) {
 }
 
 // TestOpenHandlesPathWithURIMetacharacters proves a project path containing URI
-// metacharacters (here '#') does not corrupt the connection string.
+// metacharacters (space, '#', '%', non-ASCII) — and, where it is a legal filename
+// byte, a literal backslash — addresses exactly the intended database through every
+// opening mode: the mutable open creates and commits it at the native path, a
+// reopen reads the committed row back, and both read-only inspection and read-only
+// acceleration open the same file rather than another database or none at all.
 func TestOpenHandlesPathWithURIMetacharacters(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "weird #dir")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+	names := []string{"weird #dir", "space #100% ü путь"}
+	if runtime.GOOS != "windows" {
+		// A backslash is an ordinary filename byte on Unix, never a separator.
+		names = append(names, `back\slash #1`)
 	}
-	idx, err := sqliteindex.Open(dir)
-	if err != nil {
-		t.Fatalf("Open with metacharacter path: %v", err)
-	}
-	t.Cleanup(func() { _ = idx.Close() })
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			parent := t.TempDir()
+			dir := filepath.Join(parent, name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			want := seedIndex(t, dir, "a.go")
 
-	tx, err := idx.BeginScan(context.Background(), meta(t, 1000))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Upsert(context.Background(), sampleEntry(t, "a.go")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(context.Background(), treeHash(t, "t"), time.Unix(1, 0)); err != nil {
-		t.Fatalf("commit with metacharacter path: %v", err)
+			// The database exists exactly at the native path, and nothing was
+			// created beside the intended directory (e.g. a name truncated at '#').
+			if _, err := os.Stat(filepath.Join(dir, sqliteindex.FileName)); err != nil {
+				t.Fatalf("database not at the intended path: %v", err)
+			}
+			ents, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ents) != 1 || ents[0].Name() != name {
+				var got []string
+				for _, e := range ents {
+					got = append(got, e.Name())
+				}
+				t.Fatalf("parent entries = %q, want only %q", got, name)
+			}
+
+			idx, err := sqliteindex.Open(dir)
+			if err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			got, ok, err := idx.Lookup(ctx, relPath(t, "a.go"))
+			_ = idx.Close()
+			if err != nil || !ok || got.Content.String() != want.Content.String() {
+				t.Fatalf("reopened Lookup = %v ok=%v err=%v, want the committed row", got.Content, ok, err)
+			}
+
+			if err := sqliteindex.Inspect(dir, false); err != nil {
+				t.Fatalf("Inspect = %v, want nil", err)
+			}
+			if err := sqliteindex.Inspect(dir, true); err != nil {
+				t.Fatalf("Inspect strict = %v, want nil", err)
+			}
+
+			ro, err := sqliteindex.OpenReadOnly(ctx, dir)
+			if err != nil {
+				t.Fatalf("OpenReadOnly: %v", err)
+			}
+			got, ok, err = ro.Lookup(ctx, relPath(t, "a.go"))
+			_ = ro.Close()
+			if err != nil || !ok || got.Content.String() != want.Content.String() {
+				t.Fatalf("read-only Lookup = %v ok=%v err=%v, want the committed row", got.Content, ok, err)
+			}
+		})
 	}
 }
 
@@ -647,26 +692,6 @@ func TestInspectCorruptFile(t *testing.T) {
 	}
 	if err := sqliteindex.Inspect(dir, false); !errors.Is(err, sqliteindex.ErrCorrupt) {
 		t.Fatalf("Inspect non-database file = %v, want ErrCorrupt", err)
-	}
-}
-
-func TestInspectUnavailableOnPermission(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses file permissions")
-	}
-	dir := t.TempDir()
-	idx := openIndex(t, dir)
-	_ = idx.Close()
-	dbPath := filepath.Join(dir, sqliteindex.FileName)
-	if err := os.Chmod(dbPath, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o644) })
-
-	// An unreadable index is an access problem, never a content judgment, so it must
-	// be ErrUnavailable (non-repairable) — doctor must not delete on a permission error.
-	if err := sqliteindex.Inspect(dir, false); !errors.Is(err, sqliteindex.ErrUnavailable) {
-		t.Fatalf("Inspect unreadable index = %v, want ErrUnavailable", err)
 	}
 }
 

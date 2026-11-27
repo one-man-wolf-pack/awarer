@@ -248,8 +248,7 @@ func Inspect(indexesDir string, strict bool) error {
 // plausible-but-wrong row — which for the acceleration reader would be a false reuse,
 // exactly the outcome the fail-soft contract must never allow.
 func readOnlyDSN(dbPath string) string {
-	u := url.URL{Scheme: "file", Path: dbPath}
-	return u.String() + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	return fileURI(dbPath, "mode=ro&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
 }
 
 // checkSchema verifies that an already-opened read-only handle carries exactly the
@@ -639,13 +638,30 @@ func boolToInt(b bool) int64 {
 	return 0
 }
 
-// dsn builds the modernc.org/sqlite connection string for dbPath. The path is
-// carried in a file URI so connection pragmas can be set, and is percent-encoded
-// via net/url so a path containing URI metacharacters (?, #, %) cannot corrupt
-// the DSN. The pragmas are appended as the raw query verbatim.
+// dsn builds the modernc.org/sqlite connection string for opening dbPath mutably,
+// with the pragmas that configure WAL and the scan transaction semantics.
 func dsn(dbPath string) string {
-	u := url.URL{Scheme: "file", Path: dbPath}
-	return u.String() + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
+	return fileURI(dbPath, "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)")
+}
+
+// fileURI is the single conversion of a native database path into the file: URI
+// both connection strings use, with query as its verbatim raw query. The path is
+// percent-encoded via net/url, so filename metacharacters (space, ?, #, %) and
+// non-ASCII bytes address the file rather than corrupting the query or fragment.
+//
+// A Windows drive path such as C:\p\worktree.sqlite becomes file:///C:/p/worktree.sqlite:
+// its separators turn into URI slashes and a leading slash keeps the drive letter
+// in the path, since an authority of "C:" is rejected by SQLite. filepath makes
+// this platform-specific without build tags: on Unix ToSlash is the identity and
+// there is no volume, so a backslash stays an ordinary, escaped filename byte.
+// Only local drive paths are qualified; other Windows forms (UNC, \\?\) are
+// converted alike but carry no support promise.
+func fileURI(dbPath, query string) string {
+	p := filepath.ToSlash(dbPath)
+	if filepath.VolumeName(dbPath) != "" && !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p, RawQuery: query}).String()
 }
 
 // WALEnabled reports whether the database is running in WAL mode.

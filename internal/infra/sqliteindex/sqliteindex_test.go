@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -76,10 +77,19 @@ func configHash(t *testing.T) hashing.ConfigHash {
 	return c
 }
 
+// scanRoot is the fixture project root: scan metadata requires an absolute, cleaned
+// native path, and a Unix-rooted path has no volume on Windows.
+func scanRoot() string {
+	if runtime.GOOS == "windows" {
+		return `C:\proj`
+	}
+	return "/tmp/proj"
+}
+
 func meta(t *testing.T, nanos int64) worktree.ScanMetadata {
 	return worktree.ScanMetadata{
 		ScanID:     newScanID(t, nanos),
-		Root:       "/tmp/proj",
+		Root:       scanRoot(),
 		ConfigHash: configHash(t),
 		TrustMode:  config.TrustNormal,
 		StartedAt:  time.Unix(0, nanos),
