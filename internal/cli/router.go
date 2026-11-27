@@ -275,9 +275,9 @@ func newRouter() *router {
 		{name: "docs", summary: "export the documentation of the installed version", run: runDocs, capabilities: docsCapabilities(), ownsHelp: true, help: docsCmdHelp, subcommands: docsSubcommands()},
 		{name: "help", summary: "show operational help for a topic", run: runHelp,
 			help: commandHelp{
-				usage:    []string{"help [topic]"},
-				long:     "Show operational, workflow-oriented help. 'awa help topics' lists every topic. For terse per-command syntax, use 'awa <command> --help'.",
-				examples: []string{"awa help topics", "awa help agents", "awa help platform"},
+				usage:    []string{"help [topic]", "--skill"},
+				long:     "Show operational, workflow-oriented help. 'awa help topics' lists every topic. For terse per-command syntax, use 'awa <command> --help'. Root 'awa --skill' prints the same agent guide as 'awa help agents'; combining it with a topic, operand, or another command is a usage error.",
+				examples: []string{"awa help topics", "awa help agents", "awa --skill", "awa help platform"},
 			}},
 		{name: "version", summary: "print version and build information", run: runVersion, capabilities: []capability{capJSON},
 			help: commandHelp{

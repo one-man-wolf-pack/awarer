@@ -1017,7 +1017,8 @@
       "name": "help",
       "summary": "show operational help for a topic",
       "usage": [
-        "help [topic]"
+        "help [topic]",
+        "--skill"
       ],
       "operands": "none",
       "capabilities": null

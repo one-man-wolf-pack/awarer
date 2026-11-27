@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -304,6 +305,67 @@ func TestAgentsHelpBudgetBuiltBinary(t *testing.T) {
 	if !strings.Contains(stdout, "awa run --record") {
 		t.Errorf("help agents must teach 'awa run --record'\n%s", stdout)
 	}
+}
+
+// TestSkillShortcutBuiltBinary proves the shipped root "--skill" entry is the agents
+// guide itself: outside any project and inside a marked project with malformed config,
+// it succeeds with clean stderr and the same bytes as "help agents", its "agent" alias
+// and the exported topics/agents.md, and it writes no project state.
+func TestSkillShortcutBuiltBinary(t *testing.T) {
+	outside := t.TempDir()
+	dest := filepath.Join(t.TempDir(), "docs")
+	if code, _, stderr := awa(t, outside, "docs", "export", "--output", dest); code != 0 {
+		t.Fatalf("docs export: exit = %d, stderr=%q", code, stderr)
+	}
+	exported, err := os.ReadFile(filepath.Join(dest, "topics", "agents.md"))
+	if err != nil {
+		t.Fatalf("reading the exported agents topic: %v", err)
+	}
+
+	project := initProject(t)
+	write(t, project, "awa.toml", "[run\nnot toml")
+	if code, _, stderr := awa(t, project, "status"); code != 4 {
+		t.Fatalf("control: status exit = %d (stderr %q), want config error 4", code, stderr)
+	}
+	before := stateTree(t, filepath.Join(project, ".awa"))
+
+	for _, dir := range []string{outside, project} {
+		code, skill, stderr := awa(t, dir, "--skill")
+		if code != 0 || stderr != "" || skill != string(exported) {
+			t.Errorf("%s: --skill exit %d stderr %q, equal to export = %v", dir, code, stderr, skill == string(exported))
+		}
+		for _, argv := range [][]string{{"help", "agents"}, {"help", "agent"}} {
+			if c, out, errOut := awa(t, dir, argv...); c != 0 || errOut != "" || out != skill {
+				t.Errorf("%s: %q exit %d stderr %q differs from --skill", dir, argv, c, errOut)
+			}
+		}
+	}
+
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Errorf("outside dir gained entries (%d, err %v), want none", len(entries), err)
+	}
+	if after := stateTree(t, filepath.Join(project, ".awa")); after != before {
+		t.Errorf(".awa/ changed under --skill:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// stateTree renders every entry under dir with its mode, size and modification time,
+// so any write, creation or removal changes the result.
+func stateTree(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		b.WriteString(rel + " " + info.Mode().String() + " " + strconv.FormatInt(info.Size(), 10) + " " + info.ModTime().String() + "\n")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // TestReferenceOriginFieldResolvesInEnvelope proves the CLI reference publishes the

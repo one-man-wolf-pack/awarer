@@ -63,6 +63,10 @@ const topicsDir = "topics"
 // page, so neither a canonical slug nor an alias may claim it.
 const reservedSlug = "topics"
 
+// AgentsSlug is the canonical slug of the agent operating guide. The CLI's root
+// "--skill" shortcut selects this same catalog page, so the guide has one owner.
+const AgentsSlug = "agents"
+
 // Topic is one documentation page. Body is the canonical Markdown, already
 // expanded and validated: the CLI prints it verbatim and the exporter publishes
 // exactly these bytes at Path. Summary is the short label the topic index and
@@ -105,7 +109,7 @@ type entry struct {
 // can never disagree with what the binary serves.
 var catalogSpec = []entry{
 	{
-		slug: "agents", title: "awa for coding agents",
+		slug: AgentsSlug, title: "awa for coding agents",
 		summary: "golden-path workflow for LLM/coding agents",
 		kind:    string(docbundle.KindTopic), file: "agents.md", outPath: topicsDir + "/agents.md",
 		aliases: []string{"agent"},

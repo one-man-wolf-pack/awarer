@@ -246,6 +246,26 @@ func TestRunPassesVersionFlagToChildAfterTerminator(t *testing.T) {
 	}
 }
 
+// TestRunPassesSkillFlagToChildAfterTerminator proves root "--skill" is not an awa
+// token inside a wrapped command line: after "--" it stays the child's argv.
+func TestRunPassesSkillFlagToChildAfterTerminator(t *testing.T) {
+	if _, err := os.Stat("/bin/echo"); err != nil {
+		t.Skip("requires /bin/echo")
+	}
+	root := initProject(t)
+
+	code, stdout, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "child-arg", "--skill")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "child-arg --skill") {
+		t.Errorf("child stdout = %q, want the child's argv %q unchanged", stdout, "child-arg --skill")
+	}
+	if strings.Contains(stdout, "# awa for coding agents") {
+		t.Errorf("stdout = %q, want the child echo, not the agents guide", stdout)
+	}
+}
+
 // TestRunCapabilityRejection verifies the run command rejects global options it
 // does not act on, via the central capability check.
 func TestRunCapabilityRejection(t *testing.T) {

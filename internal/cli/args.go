@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"strings"
+
+	"awarer/internal/app/help"
 )
 
 // TrustMode selects how aggressively awa trusts cached state. Parsed from
@@ -160,6 +162,11 @@ func (inv invocation) invCtx() context.Context {
 // capability catalog.
 const rootVersionShortcut = "--version"
 
+// rootSkillShortcut is the root spelling that selects the help operation for the
+// agents topic. Like rootVersionShortcut it is a grammar exception, not a global
+// option: it prints the same catalog page as "awa help agents" and owns no body.
+const rootSkillShortcut = "--skill"
+
 // parse splits argv into global options, a command, and command arguments.
 //
 // Recognized global flags are consumed wherever they appear, so both
@@ -208,6 +215,19 @@ func parse(argv []string) (invocation, error) {
 				return invocation{}, err
 			}
 			inv.command = "version"
+			continue
+		}
+		// Root "--skill" follows the same placement rule and selects "help agents".
+		// The topic is the help command's first argument, so any later token — a
+		// topic, operand, second command or repeated shortcut — is an extra argument
+		// the help handler rejects, exactly as "awa help agents <extra>" is.
+		if name == rootSkillShortcut && inv.command == "" {
+			if err := noValue(name, hasValue); err != nil {
+				return invocation{}, err
+			}
+			inv.command = "help"
+			inv.args = append(inv.args, help.AgentsSlug)
+			inv.tail = append(inv.tail, tailToken{class: tailArg})
 			continue
 		}
 		consumed, err := applyFlag(&inv.options, name, value, hasValue, argv, &i)

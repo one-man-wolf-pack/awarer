@@ -98,9 +98,9 @@ never restored or deleted. Every apply first records the state it overwrote and
 prints a `restore:<id>:before` reference to undo it, retained under
 `[gc].keep_restores_for`. See `awa help restore` for the full boundary.
 
-Start with `awa help agents` when using the tool from an agent workflow. For the
-commands, configuration, safety boundaries, JSON shapes, and exit behavior of the
-version you installed, ask it directly:
+Start with `awa help agents` (or its root shortcut `awa --skill`) when using the
+tool from an agent workflow. For the commands, configuration, safety boundaries,
+JSON shapes, and exit behavior of the version you installed, ask it directly:
 
 ```bash
 awa help agents

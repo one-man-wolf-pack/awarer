@@ -177,6 +177,7 @@ func (r *router) writeUsage(w *output.Writer) {
 	w.Line("usage:")
 	w.Line("  awa [global options] <command> [arguments]")
 	w.Line("  awa --version [--json]")
+	w.Line("  awa --skill")
 	w.Line("")
 	w.Line("commands:")
 	for _, c := range r.commands {
@@ -195,7 +196,7 @@ func (r *router) writeUsage(w *output.Writer) {
 	}
 	w.Line("  " + pad("-h, --help", 32) + "show this help")
 	w.Line("")
-	w.Line("Run 'awa help agents' for agent workflows, or 'awa help topics' for all topics.")
+	w.Line("Run 'awa help agents' (or 'awa --skill') for agent workflows, or 'awa help topics' for all topics.")
 }
 
 // pad right-pads s with spaces to at least n columns (plus a trailing space),

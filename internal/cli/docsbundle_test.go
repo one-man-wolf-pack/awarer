@@ -595,11 +595,14 @@ func TestFencedCommandReSkipsOnlyOutputPrefixes(t *testing.T) {
 }
 
 // exampleCommandName resolves the first word after "awa" on an example line to the
-// command it runs: the root version shortcut runs "version"; anything else is the
-// command word itself.
+// command it runs: the root version shortcut runs "version" and the root skill
+// shortcut runs "help"; anything else is the command word itself.
 func exampleCommandName(word string) string {
-	if word == rootVersionShortcut {
+	switch word {
+	case rootVersionShortcut:
 		return "version"
+	case rootSkillShortcut:
+		return "help"
 	}
 	return word
 }
@@ -686,7 +689,7 @@ func TestExportedExampleFlagsAreDocumented(t *testing.T) {
 			}
 			for _, tok := range exampleFlagTokens(line) {
 				checked++
-				if globals[tok] || accepted[tok] || (tok == rootVersionShortcut && m[1] == rootVersionShortcut) {
+				if globals[tok] || accepted[tok] || (m[1] == tok && (tok == rootVersionShortcut || tok == rootSkillShortcut)) {
 					continue
 				}
 				t.Errorf("document %q shows %q, but %q is not a documented flag of %q",
