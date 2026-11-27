@@ -606,7 +606,28 @@ func TestWriteAfterFinalizeRejected(t *testing.T) {
 
 func TestFinalizeIdempotent(t *testing.T) {
 	r, _, _ := newStore(t)
-	pending, so, se := beginFinalized(t, r, "some output", "errs")
+	pending, err := r.Begin(runcache.CaptureLimits{MaxStdout: 1 << 20, MaxStderr: 1 << 20})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	// Finalize does not release the capture; only Commit or Discard does. Discard on
+	// every return, registered after the store's TempDir so it runs before that
+	// cleanup: an open payload handle would otherwise block removal on Windows.
+	t.Cleanup(func() {
+		if err := pending.Discard(); err != nil {
+			t.Errorf("Discard: %v", err)
+		}
+	})
+	if _, err := io.WriteString(pending.Stdout(), "some output"); err != nil {
+		t.Fatalf("write stdout: %v", err)
+	}
+	if _, err := io.WriteString(pending.Stderr(), "errs"); err != nil {
+		t.Fatalf("write stderr: %v", err)
+	}
+	so, se, err := pending.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
 	so2, se2, err := pending.Finalize()
 	if err != nil {
 		t.Fatalf("second Finalize: %v", err)

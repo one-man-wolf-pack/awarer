@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -170,8 +171,13 @@ func TestOutputInspectabilityIsByteFree(t *testing.T) {
 // a payload whose bytes cannot be read (mode 000) but whose entry can still be stat'd is
 // reported present. If inspection opened the payload for reading it would fail with a
 // permission error and classify unreadable; that it reports present proves the stat-only
-// capability never attempts a read. Skipped as root, which bypasses the mode bits.
+// capability never attempts a read. Skipped as root, which bypasses the mode bits, and
+// on Windows, where chmod 000 only sets the read-only attribute and leaves the payload
+// readable, so the unreadable-payload precondition cannot be built.
 func TestOutputInspectabilityNeverReadsPayloadBytes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 000 does not make a file unreadable on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses file mode bits, so a 000 payload would still be readable")
 	}

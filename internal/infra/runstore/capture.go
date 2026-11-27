@@ -198,7 +198,13 @@ func (p *pendingRun) Commit(ctx context.Context, entry runcache.RunEntry, obs ru
 	if err != nil {
 		return r.storeCorrupt(tmpEntryRel, err)
 	}
-	defer func() { _ = tmpEntryDir.Close() }()
+	// Closed explicitly before the entry is renamed into its shard (see below); the
+	// deferred close covers every earlier return.
+	defer func() {
+		if tmpEntryDir != nil {
+			_ = tmpEntryDir.Close()
+		}
+	}()
 
 	if err := fsx.RenameAt(p.tmpDir, p.stdoutTmpName, tmpEntryDir, stdoutName); err != nil {
 		return err
@@ -261,6 +267,16 @@ func (p *pendingRun) Commit(ctx context.Context, entry runcache.RunEntry, obs ru
 	// cleanup removes the temp entry.
 	if err := fsx.SyncDir(tmpEntryDir); err != nil {
 		return err
+	}
+	// Release the staged entry's own handle before renaming the directory: Windows
+	// refuses to rename a directory while an ordinary handle on it is open (Go opens
+	// directories without FILE_SHARE_DELETE). The rename stays anchored by the held
+	// tmp and shard parents. A close failure fails the publication; the deferred
+	// cleanup then removes the still-staged entry.
+	closeErr := tmpEntryDir.Close()
+	tmpEntryDir = nil
+	if closeErr != nil {
+		return fmt.Errorf("runstore: closing staged run entry %s: %w", entry.ID.Short(), closeErr)
 	}
 
 	// Publish the entry directory atomically into its shard.
