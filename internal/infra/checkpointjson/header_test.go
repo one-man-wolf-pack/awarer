@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -551,5 +552,82 @@ func TestCheckpointHeaderIDMustMatchItsAddress(t *testing.T) {
 	// catch, and merely "not corrupt" would let it pass.
 	if _, err := repo.Header(other); !errors.Is(err, checkpoint.ErrNotFound) {
 		t.Fatalf("Header at the claimed id err = %v, want ErrNotFound", err)
+	}
+}
+
+// replaceStoredHeader overwrites a published checkpoint's header.json with data, as a
+// store copied from another producer would hold it.
+func replaceStoredHeader(t *testing.T, layout paths.Layout, id checkpoint.CheckpointID, data []byte) {
+	t.Helper()
+	hp := filepath.Join(layout.CheckpointsDir(), id.String(), headerName)
+	if err := os.Chmod(filepath.Dir(hp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(hp, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hp, data, 0o444); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// foreignProducerRoot is a well-formed root in the path syntax this host does not use.
+func foreignProducerRoot() string {
+	if runtime.GOOS == "windows" {
+		return "/tmp/awa-i001-fixture.1rtI"
+	}
+	return `C:\Users\dev\proj`
+}
+
+// TestStoredHeaderReadsForeignProducerRoot proves recorded root provenance at the
+// store boundary: a header whose root a producer on another operating system wrote is
+// read as it is, spelling unchanged, while a root malformed in every syntax is still
+// corruption and creation on this host still refuses the foreign root.
+func TestStoredHeaderReadsForeignProducerRoot(t *testing.T) {
+	layout := paths.New(t.TempDir())
+	repo := NewRepo(layout)
+	s := buildCheckpoint(t, idFrom(t, 0x1c), time.Unix(1, 0).UTC(), false)
+	s.put(t, repo)
+
+	h := s.derivedHeader(t)
+	h.Root = foreignProducerRoot()
+	data, err := encodeHeader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceStoredHeader(t, layout, s.id(), data)
+	got, err := repo.Header(s.id())
+	if err != nil {
+		t.Fatalf("Header with foreign producer root %q: %v", h.Root, err)
+	}
+	if got.Root != h.Root {
+		t.Fatalf("Header root = %q, want the recorded %q", got.Root, h.Root)
+	}
+	if again, err := encodeHeader(got); err != nil || !bytes.Equal(again, data) {
+		t.Fatalf("re-encoding the read header changed its bytes (err %v)", err)
+	}
+	if records, err := drainManifest(t, repo, s.id()); err != nil || len(records) == 0 {
+		t.Fatalf("manifest under a foreign-root header = %v, %v; want its records verified", records, err)
+	}
+
+	for _, root := range []string{"", "relative/path", `C:proj`, `\proj`, "/a/../b", `C:\a\`} {
+		h.Root = root
+		bad, err := encodeHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replaceStoredHeader(t, layout, s.id(), bad)
+		if _, err := repo.Header(s.id()); !errors.Is(err, checkpoint.ErrCorruptStore) {
+			t.Errorf("Header with malformed root %q err = %v, want ErrCorruptStore", root, err)
+		}
+	}
+
+	create := buildCheckpoint(t, idFrom(t, 0x1d), time.Unix(1, 0).UTC(), false)
+	create.build.Root = foreignProducerRoot()
+	if err := create.putErr(repo); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("Put with a non-native root err = %v, want a root rejection", err)
+	}
+	if _, err := repo.Header(create.id()); err == nil {
+		t.Fatal("the refused non-native build was published")
 	}
 }

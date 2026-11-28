@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"io"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -154,6 +156,109 @@ func TestCheckpointMetadataValidate(t *testing.T) {
 	}
 	if err := header(weak).Validate(); err == nil {
 		t.Error("header: expected error for weak-signature/trust-mode contradiction")
+	}
+}
+
+// The producer roots a retained header may carry. Each is absolute and clean in its
+// own syntax; at most one of the two syntaxes is this host's.
+var (
+	posixProducerRoots   = []string{"/", "/tmp/awa-i001-fixture.1rtI", "/home/dev/proj", `/odd\name`}
+	windowsProducerRoots = []string{
+		`C:\`, `C:\Users\dev\proj`, `d:\w`, `\\host\share`, `\\host\share\`, `\\host\share\proj\x`,
+		// Windows awa records a long-path --root verbatim (awa --root \\?\C:\p checkpoint).
+		`\\?\C:\Users\dev\proj`, `\\?\UNC\host\share\proj`,
+	}
+	malformedRecordedRoots = []string{
+		"", ".", "relative/path", "/a/../b", "/a/./b", "/a/", "//a", "/a//b",
+		"C:", "C:a", `C:a\b`, `\a`, `C:\a\`, `C:\a\..\b`, `C:\a\.\b`, `C:\a\\b`, `C:/a`, `C:\a/b`,
+		`\\host\share\a\`, `\\host\share\..`,
+	}
+	// degenerateWindowsRoots are volume spellings Windows' filepath calls absolute and
+	// clean but that never name a project directory. The recorded-root rule does not
+	// read them as Windows producer roots; on a Windows host the native rule, which
+	// creation has always used, still decides them.
+	degenerateWindowsRoots = []string{`\\`, `\\host`, `\\host\`, `\\host\\share`, `1:\a`}
+)
+
+// TestHeaderRootIsProvenance covers recorded root provenance: a header read back
+// accepts a root in its producer's syntax even when that is not this host's, keeps
+// its spelling, and still rejects a root that is malformed in every syntax. Every
+// other metadata check stays shared, so a foreign root does not disable them.
+func TestHeaderRootIsProvenance(t *testing.T) {
+	base := func(root string) CheckpointBuild {
+		return CheckpointBuild{
+			ID:                   mustID(t),
+			CreatedAt:            mustTime(),
+			Root:                 root,
+			CommandCwd:           ".",
+			AwaVersion:           "0.0.0-dev",
+			ScanConfigHash:       hashing.ConfigHashFromTree(treeHash(t)),
+			CheckpointPolicyHash: hashing.ConfigHashFromTree(treeHash(t)),
+			TrustMode:            config.TrustNormal,
+		}
+	}
+	stats := CheckpointStats{Files: 1, Blobs: 1, TotalBytes: 10}
+	header := func(b CheckpointBuild) CheckpointHeader { return b.Header(treeHash(t), stats, 1) }
+
+	for _, root := range append(slices.Clone(posixProducerRoots), windowsProducerRoots...) {
+		h := header(base(root))
+		if err := h.Validate(); err != nil {
+			t.Errorf("header with producer root %q rejected: %v", root, err)
+		}
+		if h.Root != root {
+			t.Errorf("header root %q became %q", root, h.Root)
+		}
+		weak := base(root)
+		weak.FastModeWeakSignature = true
+		if err := header(weak).Validate(); err == nil {
+			t.Errorf("header with producer root %q: a foreign root disabled the shared checks", root)
+		}
+	}
+	for _, root := range malformedRecordedRoots {
+		if err := header(base(root)).Validate(); err == nil {
+			t.Errorf("header with malformed root %q accepted", root)
+		}
+	}
+
+	// Creation stays native-strict: a root in the other syntax is not one this host
+	// can scan, so a build carrying it is refused before anything is written.
+	foreign := windowsProducerRoots
+	if runtime.GOOS == "windows" {
+		foreign = posixProducerRoots
+	}
+	for _, root := range foreign {
+		if err := base(root).Validate(); err == nil {
+			t.Errorf("build with non-native root %q accepted", root)
+		}
+	}
+	for _, root := range malformedRecordedRoots {
+		if err := base(root).Validate(); err == nil {
+			t.Errorf("build with malformed root %q accepted", root)
+		}
+	}
+}
+
+// TestWindowsRootRuleRejectsDegenerateVolumes proves, on every host, that the Windows
+// branch of the recorded-root rule reads no degenerate volume as a producer root.
+func TestWindowsRootRuleRejectsDegenerateVolumes(t *testing.T) {
+	for _, root := range degenerateWindowsRoots {
+		if windowsRootWellFormed(root) {
+			t.Errorf("windowsRootWellFormed(%q) = true, want a degenerate volume rejected", root)
+		}
+	}
+}
+
+// TestWindowsRootRuleMatchesNativeOnWindows pins the Windows branch of the recorded-
+// root rule to Windows' own filepath on producer and malformed roots, so a Unix reader
+// judges a Windows producer's root as that producer would have.
+func TestWindowsRootRuleMatchesNativeOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the native oracle is Windows' filepath")
+	}
+	for _, root := range append(slices.Clone(windowsProducerRoots), malformedRecordedRoots...) {
+		if got, want := windowsRootWellFormed(root), nativeRootWellFormed(root); got != want {
+			t.Errorf("windowsRootWellFormed(%q) = %v, native = %v", root, got, want)
+		}
 	}
 }
 

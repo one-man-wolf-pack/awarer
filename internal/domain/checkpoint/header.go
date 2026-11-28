@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,8 +33,11 @@ type CheckpointBuild struct {
 
 // Validate checks the non-derived metadata invariants. It is run before a write
 // consumes the manifest stream, so malformed metadata fails fast rather than after
-// the I/O of streaming a manifest to disk.
-func (b CheckpointBuild) Validate() error { return validateMeta(b) }
+// the I/O of streaming a manifest to disk. A checkpoint being created records the
+// root it scans now, so its root must be absolute and clean in this host's syntax.
+func (b CheckpointBuild) Validate() error {
+	return validateMeta(b, nativeRootWellFormed, "an absolute, cleaned path")
+}
 
 // Header completes the build into a full header by adding the fields derived from
 // the manifest: the tree hash, the stats, and the record count.
@@ -61,16 +63,17 @@ func (b CheckpointBuild) Header(treeHash hashing.TreeHash, stats CheckpointStats
 
 // validateMeta checks the metadata a checkpoint carries independent of its
 // manifest. It is shared by CheckpointBuild.Validate and CheckpointHeader.Validate so
-// the two cannot drift on what well-formed metadata means.
-func validateMeta(b CheckpointBuild) error {
+// the two cannot drift on what well-formed metadata means. Only the root rule
+// differs between them: rootOK decides it, and rootRule names it in the error.
+func validateMeta(b CheckpointBuild, rootOK func(string) bool, rootRule string) error {
 	if b.ID.IsZero() {
 		return fmt.Errorf("checkpoint has no id")
 	}
 	if b.CreatedAt.IsZero() {
 		return fmt.Errorf("checkpoint %s has no creation time", b.ID)
 	}
-	if b.Root == "" || !filepath.IsAbs(b.Root) || filepath.Clean(b.Root) != b.Root {
-		return fmt.Errorf("checkpoint %s root %q must be an absolute, cleaned path", b.ID, b.Root)
+	if !rootOK(b.Root) {
+		return fmt.Errorf("checkpoint %s root %q must be %s", b.ID, b.Root, rootRule)
 	}
 	if b.CommandCwd == "" {
 		return fmt.Errorf("checkpoint %s has no command cwd", b.ID)
@@ -183,8 +186,13 @@ func (h CheckpointHeader) Build() CheckpointBuild {
 // count consistent). Per-manifest checks (entry validity, stats/tree-hash
 // derivation) are not done here because a header carries no manifest; the
 // repository verifies those when it reads the records.
+//
+// A header's root is provenance: where the checkpoint was produced, possibly on
+// another operating system. It is checked as recorded metadata (see
+// recordedRootWellFormed), never resolved against this host, and nothing reads
+// worktree content or chooses a destination through it.
 func (h CheckpointHeader) Validate() error {
-	if err := validateMeta(h.Build()); err != nil {
+	if err := validateMeta(h.Build(), recordedRootWellFormed, "an absolute, cleaned path in its producer's syntax"); err != nil {
 		return err
 	}
 	if h.TreeHash.IsZero() {

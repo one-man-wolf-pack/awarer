@@ -99,6 +99,14 @@ developed on.
   Those checkpoints stay readable and unchanged, but their completeness cannot be
   certified; take a fresh checkpoint rather than rely on them. Nothing needs
   deleting, and an empty checkpoint is not by itself a sign of this.
+- a checkpoint records the project root it was taken from, as that operating
+  system spells it. The root is history, not an address: a checkpoint recorded on
+  another operating system is read with its recorded root unchanged, provided that
+  root is absolute and clean in POSIX or Windows syntax, and every other check on
+  the record still applies. awa never scans, reads, or restores through a recorded
+  root; it always works through the project it is run in. Being readable does not
+  mean a record can be reused or restored on another operating system, and moving
+  a store between operating systems is not a supported workflow.
 - `.awa/` is assumed to be local, private state on the same filesystem as the
   project.
 

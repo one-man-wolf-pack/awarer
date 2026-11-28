@@ -61,7 +61,6 @@ func expectFacts(t *testing.T, rng string, got, want map[string]string) {
 // side as unknown, never as proved absence, while a recovery record still confines
 // what it says to its covered path set.
 func TestCounterpartPredecessorRecordsQualifyUnknown(t *testing.T) {
-	skipPOSIXRecordedPredecessorOnWindows(t)
 	root := predecessorProject(t)
 
 	rng := predecessorCheckpoint + "..now"

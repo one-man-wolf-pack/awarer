@@ -6,7 +6,6 @@ import (
 )
 
 func TestComparisonScopeProvenanceAcrossPredecessorOperandKinds(t *testing.T) {
-	skipPOSIXRecordedPredecessorOnWindows(t)
 	root := predecessorProject(t)
 	run := "run:" + predecessorRun
 	cases := []struct {
