@@ -84,16 +84,9 @@ func runDoctor(w *output.Writer, inv invocation) error {
 		Capacity: capacity,
 	})
 	if err != nil {
-		// A failure that prevented diagnosis or the repair pass at all (e.g. the layout
-		// could not be resolved, or --repair could not acquire its lock before a
-		// collector's timeout). Ordinary corruption is reported as findings, not here.
-		if c := interruptError(err); c != nil {
-			return c
-		}
-		if coded := lockErrorCode(err); coded != nil {
-			return coded
-		}
-		return genericErrorf("%v", err)
+		// A repair pass whose lock failed to release keeps its repairs; the count is
+		// reported with the failure and no report claims a clean finish.
+		return classifyWithRelease(err, doctorCompleted(res), classifyDoctorError)
 	}
 
 	if inv.options.JSON {
@@ -115,6 +108,29 @@ func runDoctor(w *output.Writer, inv invocation) error {
 	return nil
 }
 
+// classifyDoctorError maps a failure that prevented diagnosis or the repair pass at
+// all (e.g. the layout could not be resolved, or --repair could not acquire its lock
+// before a collector's timeout). Ordinary corruption is reported as findings, not
+// here.
+func classifyDoctorError(err error) error {
+	if c := interruptError(err); c != nil {
+		return c
+	}
+	if coded := lockErrorCode(err); coded != nil {
+		return coded
+	}
+	return genericErrorf("%v", err)
+}
+
+// doctorCompleted states the repairs a doctor run that returned with a failure had
+// already made, empty when it made none.
+func doctorCompleted(res domdoctor.DoctorResult) string {
+	if n := res.Summary().Repaired; n > 0 {
+		return fmt.Sprintf("doctor --repair repaired %d finding(s)", n)
+	}
+	return ""
+}
+
 // doctorView is the stable JSON shape of a doctor report. Findings carry their own
 // severity, so a single list serves machine consumers that filter by severity or
 // repairability; the summary mirrors the derived counts.
@@ -126,6 +142,9 @@ type doctorView struct {
 	// WatchedRoots is null unless --capacity requested the watched-root audit, so an
 	// unrequested audit never reads as one that found nothing.
 	WatchedRoots *watchedRootsView `json:"watched_root_capacity"`
+	// PermissionCheck names the method the owned-state permission check used. It is
+	// never a pass or a certification: "windows-acl-unassessed" means no inspection.
+	PermissionCheck string `json:"permission_check"`
 }
 
 // watchedRootsView projects the explicit watched-root audit. Its three coverage facts
@@ -218,9 +237,10 @@ func doctorViewOf(res domdoctor.DoctorResult) doctorView {
 			Repairable: s.Repairable,
 			Repaired:   s.Repaired,
 		},
-		Findings:      []doctorFindingView{},
-		StoreCapacity: storeCapacityViewOf(res.StoreCapacity()),
-		WatchedRoots:  watchedRootsViewOf(res.WatchedRoots()),
+		Findings:        []doctorFindingView{},
+		StoreCapacity:   storeCapacityViewOf(res.StoreCapacity()),
+		WatchedRoots:    watchedRootsViewOf(res.WatchedRoots()),
+		PermissionCheck: string(res.PermissionCheck()),
 	}
 	for _, f := range res.Findings() {
 		v.Findings = append(v.Findings, doctorFindingView{
@@ -394,11 +414,28 @@ func renderDoctor(w *output.Writer, res domdoctor.DoctorResult) {
 	for _, line := range watchedRootsLines(res.WatchedRoots()) {
 		w.Line(line)
 	}
+	if line := permissionCheckLine(res.PermissionCheck()); line != "" {
+		w.Line(line)
+	}
 	w.Linef("checks: %d passed, %d warnings, %d errors", s.Passed, s.Warnings, s.Errors)
 	// Summary.Repairable counts every repairable finding including those already
 	// fixed, so the still-fixable tally subtracts the repaired ones.
 	if s.Repairable > 0 {
 		w.Linef("repairs: %d repaired, %d repairable", s.Repaired, s.Repairable-s.Repaired)
+	}
+}
+
+// permissionCheckLine states which permission check ran. Neither wording claims the
+// evidence is private: the mode-bit check is bounded to the owned layout paths, and
+// on Windows nothing was inspected at all.
+func permissionCheckLine(p domdoctor.PermissionCheck) string {
+	switch p {
+	case domdoctor.PermissionPOSIXModeBits:
+		return "permissions: POSIX mode bits of the awa-owned paths checked (not an ACL audit)"
+	case domdoctor.PermissionWindowsACLUnassessed:
+		return "permissions: Windows ACLs not assessed; this report makes no privacy claim about .awa/"
+	default:
+		return ""
 	}
 }
 

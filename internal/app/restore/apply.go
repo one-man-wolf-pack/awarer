@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/domain/blob"
 	"awarer/internal/domain/restore"
 	"awarer/internal/domain/worktree"
@@ -35,24 +36,27 @@ import (
 //     which re-proves shape AND content identity at the descriptor it writes
 //     through — the re-observation in step 7 cannot see a write that lands after
 //     it.
-func (s *Service) apply(ctx context.Context, req Request) (Result, error) {
+func (s *Service) apply(ctx context.Context, req Request) (_ Result, err error) {
 	// Restore-vs-restore serializes on an exclusive lock: two concurrent restores
 	// would each plan against a worktree the other is changing. Presence protection
 	// then stands the operation down for an active collector and, once held, keeps
-	// gc from reclaiming a blob this restore is about to read.
+	// gc from reclaiming a blob this restore is about to read. Each held lock is
+	// released, in reverse order, whatever happens after it — including the presence
+	// acquisition failing — and a failed release is reported with the result: a
+	// committed restore and its recovery observation stand.
 	if s.deps.Exclusive != nil {
-		release, err := s.deps.Exclusive.Acquire()
-		if err != nil {
-			return Result{}, err
+		release, lerr := s.deps.Exclusive.Acquire()
+		if lerr != nil {
+			return Result{}, lerr
 		}
-		defer func() { _ = release() }()
+		defer func() { err = lockrelease.Join(err, release()) }()
 	}
 	if s.deps.Presence != nil {
-		release, err := s.deps.Presence.Acquire()
-		if err != nil {
-			return Result{}, err
+		release, lerr := s.deps.Presence.Acquire()
+		if lerr != nil {
+			return Result{}, lerr
 		}
-		defer func() { _ = release() }()
+		defer func() { err = lockrelease.Join(err, release()) }()
 	}
 
 	sess, err := s.begin(ctx, req, true)

@@ -335,3 +335,34 @@ func TestSymlinkToDirNotFollowed(t *testing.T) {
 		t.Errorf("walker followed symlink into directory")
 	}
 }
+
+// TestRootReachedThroughASymlinkIsWalked proves a project root whose own final
+// component is a symlinked alias is still walked. The root is the trusted anchor and
+// the path used to reach it may cross symlinks; a walk that only lstat'ed the alias
+// would see one link, report nothing beneath it, and make every file read as deleted.
+func TestRootReachedThroughASymlinkIsWalked(t *testing.T) {
+	requireSymlinks(t)
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	if err := os.MkdirAll(filepath.Join(project, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"top.txt", "sub/inner.txt"} {
+		if err := os.WriteFile(filepath.Join(project, filepath.FromSlash(f)), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(project, alias); err != nil {
+		t.Fatal(err)
+	}
+	nodes := collectNodes(t, alias, config.Defaults())
+	for _, want := range []string{"top.txt", "sub", "sub/inner.txt"} {
+		if _, ok := nodes[want]; !ok {
+			t.Errorf("walk through the alias root omitted %s; saw %d nodes", want, len(nodes))
+		}
+	}
+	if n, ok := nodes["top.txt"]; ok && n.Kind != worktree.KindRegular {
+		t.Errorf("top.txt kind = %v, want regular", n.Kind)
+	}
+}

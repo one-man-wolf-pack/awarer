@@ -127,3 +127,40 @@ func TestWatchedRootsProjection(t *testing.T) {
 		t.Errorf("incomplete empty search line = %q", line)
 	}
 }
+
+// TestPermissionCheckProjection pins the permission-check method in both renderings:
+// JSON carries the domain token beside unchanged counts, and the human line names
+// the method without recommending chmod for Windows ACLs or certifying privacy.
+func TestPermissionCheckProjection(t *testing.T) {
+	for _, p := range domdoctor.PermissionChecks() {
+		res := domdoctor.NewResult(3, nil).WithPermissionCheck(p)
+		raw, err := json.Marshal(doctorViewOf(res))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Health          string            `json:"health"`
+			Summary         doctorSummaryView `json:"summary"`
+			PermissionCheck string            `json:"permission_check"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.PermissionCheck != string(p) || got.Health != "ok" || got.Summary != (doctorSummaryView{Passed: 3}) {
+			t.Errorf("%s: JSON = %s", p, raw)
+		}
+		line := permissionCheckLine(p)
+		switch p {
+		case domdoctor.PermissionWindowsACLUnassessed:
+			if !strings.Contains(line, "ACLs not assessed") || strings.Contains(line, "chmod") {
+				t.Errorf("%s: human line %q", p, line)
+			}
+		case domdoctor.PermissionPOSIXModeBits:
+			if !strings.Contains(line, "mode bits") || !strings.Contains(line, "not an ACL audit") {
+				t.Errorf("%s: human line %q", p, line)
+			}
+		default:
+			t.Errorf("token %q has no reviewed human projection", p)
+		}
+	}
+}

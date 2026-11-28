@@ -325,7 +325,13 @@ func secretLookingName(name string) bool {
 // the files inside it, and the risk is exactly these directories being
 // created group/world-accessible. A broad mode is a single aggregated warning that
 // names the paths and the one-line fix, never a per-file dump.
+//
+// Where the platform's method is unassessed (Windows ACLs) the check does not run at
+// all: it neither passes nor finds, and the result reports the method instead.
 func (s *Service) checkPermissions(layout paths.Layout, rep *report) {
+	if !s.permissions.Assessed() {
+		return
+	}
 	type target struct {
 		path string
 		dir  bool

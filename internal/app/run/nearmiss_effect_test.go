@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	apprun "awarer/internal/app/run"
@@ -134,6 +135,9 @@ func TestNearMissEffectDiffersOmitsUnobservedRoot(t *testing.T) {
 // covered: a watched root that cannot be observed safely yields
 // effect-state-unavailable with the same diagnosis shape.
 func TestNearMissEffectUnavailableCarriesDiagnosis(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows grants directory access regardless of POSIX mode bits, so chmod 000 cannot make a directory unreadable there")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can read any directory, so an unreadable root cannot be simulated")
 	}

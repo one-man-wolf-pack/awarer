@@ -293,8 +293,14 @@ func TestScenario24ApplyRestoresOnlyTheSelectedSubtree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lstat tool.sh: %v", err)
 	}
-	if info.Mode().Perm() != 0o755 {
-		t.Errorf("tool.sh mode = %04o, want 0755 (the executable bit is part of the restored state)", info.Mode().Perm())
+	// Windows has no executable bit: the recorded mode there is the platform's 0666
+	// for a writable file, and restore must reproduce that rather than a Unix mode.
+	wantMode := os.FileMode(0o755)
+	if runtime.GOOS == "windows" {
+		wantMode = 0o666
+	}
+	if info.Mode().Perm() != wantMode {
+		t.Errorf("tool.sh mode = %04o, want %04o (the recorded mode is part of the restored state)", info.Mode().Perm(), wantMode)
 	}
 	target, err := os.Readlink(filepath.Join(env.root, "generated", "client", "current.go"))
 	if err != nil {

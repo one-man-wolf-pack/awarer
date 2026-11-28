@@ -80,8 +80,8 @@ failed.
 
 The run envelope answers it explicitly: `data.run.exit_origin` is `child`,
 alongside `data.run.exit_code` and `data.run.signal`. An awa-origin failure —
-invalid configuration, a corrupt store, a lock timeout — is reported through the
-error path with an awa exit code and never as a run envelope, so the presence of
+invalid configuration, a corrupt store, a lock timeout, a lock awa could not
+release after the child ran — is reported through the error path with an awa exit code and never as a run envelope, so the presence of
 the envelope is itself part of the classification. See
 [awa help exit-codes](exit-codes.md).
 
@@ -111,6 +111,8 @@ both are `null`; `incomplete_reasons` lists closed tokens such as `work-budget`.
 `watched_root_capacity` is `null` unless `--capacity` ran; then `search.complete`,
 each root's `measurement`, and `roots_detail` report search, sizing, and listing
 coverage separately, and `roots_total` is `null` when the search was incomplete.
+`permission_check` names the permission-check method, `posix-mode-bits` or
+`windows-acl-unassessed`; neither is a pass, and the second means no inspection.
 Similar fields elsewhere state whether a set of paths is complete, truncated, or
 unavailable.
 

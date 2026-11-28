@@ -67,9 +67,15 @@ func TestApplyHandlesEveryOperationKind(t *testing.T) {
 	if got := h.read("keep/file.txt"); got != "kept" {
 		t.Errorf("create: %q", got)
 	}
+	// Windows has no executable bit, so the mode recorded there is the platform's
+	// 0666 for a writable file; restore must reproduce what was recorded.
+	wantMode := os.FileMode(0o755)
+	if runtime.GOOS == "windows" {
+		wantMode = 0o666
+	}
 	info, err := os.Lstat(h.abs("mode/tool.sh"))
-	if err != nil || info.Mode().Perm() != 0o755 {
-		t.Errorf("replace did not restore the mode: %v %v", info, err)
+	if err != nil || info.Mode().Perm() != wantMode {
+		t.Errorf("replace did not restore the mode %04o: %v %v", wantMode, info, err)
 	}
 	target, err := os.Readlink(h.abs("keep/link"))
 	if err != nil || target != "file.txt" {

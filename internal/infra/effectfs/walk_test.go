@@ -4,13 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 
 	"awarer/internal/app/effectobserve"
 	"awarer/internal/infra/blake3hash"
 	"awarer/internal/infra/effectfs"
+	"awarer/internal/scantest"
 )
 
 func newWalker(t *testing.T) *effectfs.Walker {
@@ -188,16 +188,11 @@ func TestDiscoverTraversalBudgetFailsClosed(t *testing.T) {
 }
 
 func TestDiscoverDoesNotFollowSymlink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink semantics differ on windows")
-	}
 	root := t.TempDir()
 	outside := t.TempDir()
 	mustWrite(t, filepath.Join(outside, "secret"), "should-not-be-read")
 	mustMkdir(t, filepath.Join(root, "build"))
-	if err := os.Symlink(outside, filepath.Join(root, "build", "link")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	scantest.Symlink(t, root, "build/link", outside)
 	got, err := newWalker(t).Discover(root, []string{"build"}, nil)
 	if err != nil {
 		t.Fatalf("Discover: %v", err)

@@ -3,6 +3,7 @@ package acceptance
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,9 @@ func waitCode(t *testing.T, cmd *exec.Cmd) int {
 // no cache pointer, so a later run of the same command is a fresh miss, never a hit
 // replayed from interrupted work, and doctor reports the store as clean.
 func TestRunSIGINTCancelsChildLeavesNoReusableEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Process.Signal cannot deliver an interrupt on Windows, so this SIGINT witness has no Windows equivalent")
+	}
 	root := initProject(t)
 	h := helper(t)
 	write(t, root, "data.txt", "v1")

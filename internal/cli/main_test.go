@@ -5,6 +5,10 @@ import (
 	"testing"
 )
 
+// scratchDir is the package's isolated working directory, removed after the run. Build
+// outputs shared by many tests, such as the compiled child helper, live in it.
+var scratchDir string
+
 // TestMain isolates the cli tests from ambient awa-project discovery. Several router
 // tests exercise the "no project" path (exit 3) by relying on the process working
 // directory being outside any awa project. That is an ambient dependency: when the
@@ -19,6 +23,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	scratchDir = dir
 	if err := os.Chdir(dir); err != nil {
 		panic(err)
 	}

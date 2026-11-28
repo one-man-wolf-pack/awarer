@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -131,13 +132,19 @@ func TestRetainAllSourcesKeepsEveryBlobIntentRegular(t *testing.T) {
 	// Directly reached and followed blob entries alike; the hash-only files (big.bin,
 	// bigreal.bin, biglink.bin), the skipped input, the broken link, and every
 	// directory are absent because none of them is a blob-intent regular entry.
-	assertRetained(t, res, []string{
+	want := []string{
 		"dir/inner.txt",
 		"dirlink/inner.txt",
 		"link.txt",
 		"plain.txt",
 		"real.txt",
-	})
+	}
+	if runtime.GOOS == "windows" {
+		// Windows ignores the fixture's mode 0000, so that input is an ordinary
+		// readable blob-intent file there, not a skipped one.
+		want = append(want, "unreadable.txt")
+	}
+	assertRetained(t, res, want)
 }
 
 func TestRetainFollowedSourcesKeepsExactlyFollowedBlobEntries(t *testing.T) {

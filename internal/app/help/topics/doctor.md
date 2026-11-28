@@ -10,10 +10,10 @@ prints a one-line health verdict plus one line per finding. It also
 raises local evidence/privacy findings: secret-looking env allowlist names,
 a secret-looking top-level file a checkpoint would store bytes for, overly broad
 `.awa/` permissions, and nested or ancestor `.awa` markers (see
-[awa help privacy](privacy.md)). Separately from those integrity and privacy
-checks, it reports how much the `.awa/` store holds and warns when that reaches a
-configurable size (see "Store size advisory" below); `--capacity` also sizes the
-watched generated-output roots (see "Watched-root audit" below).
+[awa help privacy](privacy.md)). It also reports how much the `.awa/` store
+holds and warns when that reaches a configurable size (see "Store size advisory"
+below); `--capacity` also sizes the watched generated-output roots (see
+"Watched-root audit" below).
 
 ```text
 awa doctor              # report health and any findings
@@ -25,14 +25,14 @@ awa doctor --json       # machine-readable findings (severity, subsystem, code)
 
 Each finding is tagged by the action it invites: `[repaired]` for one `--repair`
 fixed, `[repairable]` for one `--repair` would fix, otherwise its severity.
-`--repair` performs only safe, mechanical fixes (such as restoring the `.awa/`
-git guard or removing an orphaned temp artifact); it never touches your worktree.
+`--repair` performs only the safe, mechanical fixes listed below; it never
+touches your worktree.
 
 The exit status is the diagnosis, not an awa failure (like `awa run`, there is
 no "awa:" error line): a healthy or warnings-only run exits 0, while unrepaired
 errors or unrepaired repairable findings exit 5 (local state needs an action).
-That code does not mean damage on its own: an unrepaired guard file earns it just
-as a corrupt record does, so read the findings rather than the code.
+That code is not damage on its own (an unrepaired guard file earns it too), so
+read the findings rather than the code.
 
 ## Finding codes
 
@@ -176,9 +176,8 @@ findings that name it:
   stays for `awa gc`.
 
 Everything else is diagnosed and left alone, including two cases worth knowing
-about before you reach for `--repair` expecting them. Overly broad `.awa/`
-permissions are reported, not changed: the finding names the exact `chmod` to
-run, because changing your filesystem permissions is your decision. And
+about before you reach for `--repair` expecting them. Broad `.awa/` permissions
+are reported, never changed: the Unix finding names the `chmod` to run. And
 reclaiming unreferenced records is [awa help gc](gc.md)'s job — `doctor` never
 deletes a committed checkpoint, run, or blob.
 
@@ -188,6 +187,14 @@ plausible-looking one. A
 finding it cannot fix safely stays reported — but only the findings the five
 repairs above cover are counted as repairable, so a finding doctor will never fix
 does not hold the exit code at 5 forever.
+
+## Permission check
+
+Each report names its permission check (JSON `permission_check`, human
+`permissions:` line): `posix-mode-bits` (Unix: a bounded mode check of
+awa-owned paths, not an ACL audit) or `windows-acl-unassessed` (nothing
+inspected; no effect on counts, health, or exit, so `ok` makes no ACL privacy
+claim).
 
 ## When to use --strict
 

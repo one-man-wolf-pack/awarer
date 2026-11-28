@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/domain/paths"
 	"awarer/internal/infra/lockfile"
 )
@@ -80,18 +82,29 @@ func newCollectorLocker(ctx context.Context, layout paths.Layout, op lockfile.Op
 func (c collectorLocker) Acquire() (func() error, error) {
 	ctx, cancel := context.WithTimeout(lockParent(c.ctx), c.timeout)
 	defer cancel()
-	lease, err := lockfile.AcquireCollectorExclusive(ctx, c.root, c.locksDir, c.op, lockfile.Owner{})
+	lease, err := acquireCollectorExclusive(ctx, c.root, c.locksDir, c.op, lockfile.Owner{})
 	if err != nil {
+		// A lock taken and then not released while giving up is still on disk; it is
+		// reported as a release failure whatever the giving up is reported as.
+		cause, release := err, error(nil)
+		var abandoned *lockfile.AbandonError
+		if errors.As(err, &abandoned) {
+			cause, release = abandoned.Err, abandoned.Release
+		}
 		// The lock library reports every abandoned wait as a timeout. Only the root
 		// context tells an operator's Ctrl+C from the configured wait running out, and
 		// reporting the former as the latter would exit 6 for an interruption.
 		if perr := lockParent(c.ctx).Err(); perr != nil {
-			return nil, fmt.Errorf("%s interrupted while waiting for exclusive access: %w", c.op, perr)
+			cause = fmt.Errorf("%s interrupted while waiting for exclusive access: %w", c.op, perr)
 		}
-		return nil, err
+		return nil, lockrelease.Join(cause, release)
 	}
 	return lease.Release, nil
 }
+
+// acquireCollectorExclusive lets a test give the collector acquisition a failure;
+// production uses lockfile's unchanged.
+var acquireCollectorExclusive = lockfile.AcquireCollectorExclusive
 
 // restoreExclusiveLocker adapts lockfile.AcquireExclusive to the LockAcquirer port
 // for "awa restore --apply". It is a named exclusive lock rather than the collector

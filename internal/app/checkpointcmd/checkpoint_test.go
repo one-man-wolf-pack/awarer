@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -818,6 +819,9 @@ func (r *recordingInvalidator) Invalidate(_ context.Context, p worktree.RelPath)
 }
 
 func TestUnreadableSourceInvalidatesIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows grants reads regardless of POSIX mode bits, so chmod 000 cannot make a file unreadable there")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("permission-based unreadable test is meaningless as root")
 	}

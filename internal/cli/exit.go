@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/infra/lockfile"
 )
 
@@ -215,4 +217,53 @@ func lockErrorCode(err error) *codedError {
 	default:
 		return nil
 	}
+}
+
+// classifyWithRelease classifies a command's failure when its operation may also
+// have failed to release a lock it held. The operation's own failure — if there is
+// one — keeps the exit classify gives it and any release failure is reported beside
+// it; a release failure alone is a generic failure (1), never a lock timeout, a
+// corruption diagnosis or a wrapped child's exit, whatever its cause. completed
+// states what the operation had already done — a published record, removed runs, a
+// committed restore, completed repairs — and is reported with any failure, so the
+// failure is not read as a rollback; it is empty when nothing was done.
+func classifyWithRelease(err error, completed string, classify func(error) error) error {
+	released, primary := lockrelease.Split(err)
+	if len(released) == 0 {
+		return withCompleted(classify(err), completed)
+	}
+	msgs := make([]string, 0, len(released)+3)
+	code := ExitGenericError
+	if primary != nil {
+		c := classify(primary)
+		var coded *codedError
+		switch {
+		case errors.As(c, &coded):
+			code = coded.Code()
+		case errors.Is(c, context.Canceled):
+			code = ExitInterrupted
+		}
+		msgs = append(msgs, c.Error())
+	}
+	if completed != "" {
+		msgs = append(msgs, completed)
+	}
+	for _, r := range released {
+		msgs = append(msgs, r.Error())
+	}
+	msgs = append(msgs, "awa doctor reports a lock left behind")
+	return &codedError{code: code, msg: strings.Join(msgs, "; ")}
+}
+
+// withCompleted adds what the operation had already done to its classified failure,
+// keeping that failure's exit and identity.
+func withCompleted(c error, completed string) error {
+	if completed == "" {
+		return c
+	}
+	var coded *codedError
+	if errors.As(c, &coded) {
+		return &codedError{code: coded.Code(), msg: coded.Error() + "; " + completed}
+	}
+	return fmt.Errorf("%w; %s", c, completed)
 }

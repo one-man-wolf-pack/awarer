@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -262,14 +263,21 @@ func TestAcceptanceContentAndModeChange(t *testing.T) {
 	if code, _, stderr := awa(t, root, "checkpoint"); code != 0 {
 		t.Fatalf("checkpoint exit=%d stderr=%q", code, stderr)
 	}
-	// Edit content and flip the executable bit in the same change.
+	// Edit content and flip the executable bit in the same change. Windows has no
+	// executable bit; its one permission is the read-only attribute, which Go reports
+	// as 0444 against 0666, so the same visibility is exercised through that.
+	newMode, wantMode := os.FileMode(0o755), "mode 0644 -> 0755"
+	if runtime.GOOS == "windows" {
+		newMode, wantMode = 0o444, "mode 0666 -> 0444"
+	}
 	write(t, root, "run.sh", "#!/bin/sh\necho two\n")
-	if err := os.Chmod(filepath.Join(root, "run.sh"), 0o755); err != nil {
+	if err := os.Chmod(filepath.Join(root, "run.sh"), newMode); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "run.sh"), 0o644) })
 
 	// changes surfaces the mode change alongside the modification.
-	if code, stdout, _ := awa(t, root, "changes"); code != 0 || !strings.Contains(stdout, "mode 0644 -> 0755") {
+	if code, stdout, _ := awa(t, root, "changes"); code != 0 || !strings.Contains(stdout, wantMode) {
 		t.Fatalf("changes should report the mode change: exit=%d %q", code, stdout)
 	}
 	// diff shows both the mode change (header) and the content diff (body).
@@ -277,7 +285,7 @@ func TestAcceptanceContentAndModeChange(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("diff exit=%d", code)
 	}
-	if !strings.Contains(stdout, "mode 0644 -> 0755") {
+	if !strings.Contains(stdout, wantMode) {
 		t.Errorf("diff header should report the mode change:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "-echo one") || !strings.Contains(stdout, "+echo two") {

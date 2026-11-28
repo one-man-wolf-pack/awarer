@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -51,6 +52,10 @@ func TestProbeHelperProcess(t *testing.T) {
 		child := exec.Command(os.Args[0], "-test.run="+probeHelperRe)
 		child.Env = append(os.Environ(), probeRoleEnv+"=sleep-short")
 		child.Stdout = os.Stdout
+		// The descendant outlives the probe by design. It must not keep the
+		// test-owned probe directory as its working directory, or Windows refuses
+		// that directory's cleanup while it sleeps.
+		child.Dir = os.TempDir()
 		if err := child.Start(); err != nil {
 			os.Exit(9)
 		}
@@ -110,11 +115,70 @@ func TestProbeRunsLiteralArgvInDirWithOnlyTheGivenEnvAndNullStdin(t *testing.T) 
 		t.Fatalf("status = %s", res.Status)
 	}
 	got := string(res.Stdout)
-	for _, want := range []string{`args=["a b" "$HOME"]`, "cwd=" + filepath.Base(spec.Dir), "stdin=0", `env=["` + probeRoleEnv + `=report" "KEPT=1"]`} {
+	for _, want := range []string{`args=["a b" "$HOME"]`, "cwd=" + filepath.Base(spec.Dir), "stdin=0"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report %q lacks %q", got, want)
 		}
 	}
+	env := reportedEnv(t, got)
+	if runtime.GOOS == "windows" {
+		env = withoutWindowsChildAdditions(t, env)
+	}
+	if want := []string{probeRoleEnv + "=report", "KEPT=1"}; !slices.Equal(env, want) {
+		t.Errorf("child environment = %q, want exactly %q", env, want)
+	}
+}
+
+// reportedEnv parses the quoted environment list the report helper prints.
+func reportedEnv(t *testing.T, report string) []string {
+	t.Helper()
+	_, list, ok := strings.Cut(strings.TrimSpace(report), " env=[")
+	if !ok || !strings.HasSuffix(list, "]") {
+		t.Fatalf("report %q has no environment list", report)
+	}
+	list = strings.TrimSuffix(list, "]")
+	var env []string
+	for list != "" {
+		quoted, err := strconv.QuotedPrefix(list)
+		if err != nil {
+			t.Fatalf("report environment %q: %v", list, err)
+		}
+		v, err := strconv.Unquote(quoted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, v)
+		list = strings.TrimPrefix(list[len(quoted):], " ")
+	}
+	return env
+}
+
+// withoutWindowsChildAdditions removes the two names a Windows child is known to
+// see beyond the environment the probe passed, and only those. os/exec appends
+// the parent's SYSTEMROOT to every explicit Windows environment that lacks it,
+// because system DLLs cannot load without it; the x64 emulation layer on an ARM64
+// host sets PROCESSOR_ARCHITECTURE in the emulated child. Neither is part of the
+// probe's request, so neither can enter a cache key, and any other name still
+// fails the exact comparison.
+func withoutWindowsChildAdditions(t *testing.T, env []string) []string {
+	t.Helper()
+	var kept []string
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		switch {
+		case strings.EqualFold(name, "SYSTEMROOT"):
+			if value != os.Getenv("SYSTEMROOT") {
+				t.Errorf("child SYSTEMROOT = %q, want the parent's %q", value, os.Getenv("SYSTEMROOT"))
+			}
+		case strings.EqualFold(name, "PROCESSOR_ARCHITECTURE"):
+			if value == "" {
+				t.Error("child PROCESSOR_ARCHITECTURE is empty")
+			}
+		default:
+			kept = append(kept, kv)
+		}
+	}
+	return kept
 }
 
 func TestProbeReturnsExactStdoutBytes(t *testing.T) {

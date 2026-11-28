@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// exeName is the file name the suite builds a command under. Windows launches only
+// names carrying an executable extension, so a binary built as plain "awa" there
+// exists but cannot be run, and every scenario would fail before reaching awa.
+func exeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 var (
 	awaOnce sync.Once
 	awaBin  string
@@ -48,7 +59,7 @@ func awaBinary() string {
 			awaErr = fmt.Errorf("recording build inputs: %w", err)
 			return
 		}
-		bin := filepath.Join(buildDir, "awa")
+		bin := filepath.Join(buildDir, exeName("awa"))
 		build := exec.Command("go", "build", "-o", bin, "../../cmd/awa")
 		build.Stderr = os.Stderr
 		if err := build.Run(); err != nil {

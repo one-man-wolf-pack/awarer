@@ -770,7 +770,7 @@ func pathProblems(field string, items []string, rule pathRule) []string {
 		if rule == nonEmptyOnly {
 			continue
 		}
-		if filepath.IsAbs(it) {
+		if rootedScopePath(it) {
 			probs = append(probs, fmt.Sprintf("%s[%d] %q must be relative to the project root", field, i, it))
 			continue
 		}
@@ -779,6 +779,17 @@ func pathProblems(field string, items []string, rule pathRule) []string {
 		}
 	}
 	return probs
+}
+
+// rootedScopePath reports whether a scope element names a location by root or
+// volume rather than relative to the project root. A host's filepath.IsAbs alone is
+// not that rule: on Windows "/etc" is drive-relative, not absolute, yet it is rooted
+// syntax that the same shared config already rejects on Unix and that no project-
+// relative path can ever match. Rooted spellings in the host's own separator ("\\x"
+// on Windows) and any volume prefix ("C:x") are rejected for the same reason; on Unix
+// a backslash stays an ordinary filename character.
+func rootedScopePath(p string) bool {
+	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" || strings.HasPrefix(filepath.ToSlash(p), "/")
 }
 
 // NeverMatchingError refuses a pattern list in which a never-matching rule is a

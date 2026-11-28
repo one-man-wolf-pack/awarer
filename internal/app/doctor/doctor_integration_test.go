@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -922,6 +923,9 @@ func TestStaleIndexRepairedByRebuild(t *testing.T) {
 }
 
 func TestUnavailableIndexIsNonRepairableWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows grants reads regardless of POSIX mode bits, so chmod 000 cannot make the index unreadable there")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses file permissions")
 	}
@@ -955,8 +959,8 @@ func TestFailedRepairRecordsRepairFailed(t *testing.T) {
 	}
 	e := newEnv(t)
 	layout, _ := e.project.Paths()
-	// An old (repairable) orphan whose parent dir is read-only: the delete fails, so
-	// doctor must record an explicit repair-failed finding and leave the orphan.
+	// An old (repairable) orphan whose deletion fails: doctor must record an explicit
+	// repair-failed finding and leave the orphan.
 	orphan := filepath.Join(layout.TmpDir(), ".orphan-stuck")
 	if err := os.WriteFile(orphan, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -965,10 +969,7 @@ func TestFailedRepairRecordsRepairFailed(t *testing.T) {
 	if err := os.Chtimes(orphan, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(layout.TmpDir(), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(layout.TmpDir(), 0o755) })
+	blockDeletion(t, layout.TmpDir(), orphan)
 
 	res := e.run(t, noGit(), Request{Repair: true})
 	if got := findingsByCode(res, dom.CodeRepairFailed); len(got) != 1 || got[0].Repairable() {
@@ -1244,4 +1245,24 @@ func TestHealthyProjectHasNoGuardFinding(t *testing.T) {
 	if got := findingsByCode(res, dom.CodeStateGitignoreIneffective); len(got) != 0 {
 		t.Fatalf("healthy project should have no state-gitignore-ineffective finding, got %+v", got)
 	}
+}
+
+// blockDeletion makes the removal of file from dir fail with a real platform
+// error. Unix refuses an unlink from a directory without write permission; Windows
+// ignores that mode bit on directories but refuses to delete a file another handle
+// holds open without delete sharing, which is exactly how os.Open opens it.
+func blockDeletion(t *testing.T, dir, file string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		f, err := os.Open(file) //nolint:gosec // test fixture path
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }

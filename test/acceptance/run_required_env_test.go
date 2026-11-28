@@ -71,7 +71,7 @@ func envProbe(t *testing.T) string {
 			envProbeErr = err
 			return
 		}
-		envProbeBin = filepath.Join(dir, "envprobe")
+		envProbeBin = filepath.Join(dir, exeName("envprobe"))
 		build := exec.Command("go", "build", "-o", envProbeBin, src)
 		build.Stderr = os.Stderr
 		envProbeErr = build.Run()

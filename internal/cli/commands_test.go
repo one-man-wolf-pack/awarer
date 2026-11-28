@@ -401,11 +401,8 @@ func TestStatusReviewSuggestsRecentCheckpointInspection(t *testing.T) {
 // stable code, and the same warning is mirrored to stderr. Without this an agent
 // would again depend on parsing stderr to learn a section degraded.
 func TestStatusReviewJSONDegradedSectionWarns(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
-	if code, _, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "hi"); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "hi")...)...); code != 0 {
 		t.Fatalf("seed run exit = %d, stderr = %q", code, stderr)
 	}
 

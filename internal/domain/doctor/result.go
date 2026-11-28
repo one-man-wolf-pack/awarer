@@ -21,6 +21,7 @@ type DoctorResult struct {
 	findings []Finding
 	capacity StoreCapacity
 	watched  WatchedRootAudit
+	perms    PermissionCheck
 }
 
 // NewResult builds a result from a pass count and the findings recorded. The
@@ -55,6 +56,17 @@ func (r DoctorResult) WithWatchedRoots(a WatchedRootAudit) DoctorResult {
 // WatchedRoots returns the watched-root audit; its Requested is false unless
 // doctor --capacity ran it.
 func (r DoctorResult) WatchedRoots() WatchedRootAudit { return r.watched }
+
+// WithPermissionCheck returns the result carrying the permission-check method the
+// run used. Like the capacity facts it sits beside the findings: an unassessed
+// method adds no pass, finding or health consequence of its own.
+func (r DoctorResult) WithPermissionCheck(p PermissionCheck) DoctorResult {
+	r.perms = p
+	return r
+}
+
+// PermissionCheck returns the permission-check method the run used.
+func (r DoctorResult) PermissionCheck() PermissionCheck { return r.perms }
 
 // Findings returns the recorded findings. The returned slice is a copy.
 func (r DoctorResult) Findings() []Finding {

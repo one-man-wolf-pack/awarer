@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -128,7 +129,9 @@ func runGc(w *output.Writer, inv invocation) error {
 	} else {
 		result, err = svc.Collect(inv.invCtx(), gcreq, appReq)
 		if err != nil {
-			return classifyGCError(err)
+			// A collection whose lease failed to release keeps its deletions; they are
+			// counted in the failure, and no report claims a clean finish.
+			return classifyWithRelease(err, gcCompleted(result), classifyGCError)
 		}
 	}
 
@@ -178,6 +181,20 @@ func subsystemFilter(runsOnly, checkpointsOnly, blobsOnly bool) (gcdom.Subsystem
 	default:
 		return gcdom.FilterAll, nil
 	}
+}
+
+// gcCompleted states what a collection that returned with a failure had already
+// deleted, empty when it deleted nothing. Deleted state is not restored.
+func gcCompleted(result gcdom.GCResult) string {
+	sum := result.ExecSummary()
+	if sum.Deleted == 0 {
+		return ""
+	}
+	msg := fmt.Sprintf("gc deleted %d item(s)", sum.Deleted)
+	if sum.Failed > 0 {
+		msg += fmt.Sprintf(" and failed to delete %d", sum.Failed)
+	}
+	return msg
 }
 
 // classifyGCError maps a planning/execution error to the right coded exit. A lock

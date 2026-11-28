@@ -49,6 +49,15 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 		// A token already exists under this name: classify it before deciding whether
 		// to steal, wait, or refuse. Reuse the reader path so parsing is never duplicated.
 		raw, rerr := readLockFile(root, locksDir, name)
+		if errors.Is(rerr, os.ErrNotExist) || errors.Is(rerr, fsx.ErrDeletePending) {
+			// The holder released it between the failed publish and this read, or its
+			// removal is completing now. Neither is a lock to classify: publish again,
+			// after the bounded wait, so a removal still completing is not polled hot.
+			if err := waitBackoff(ctx, &backoff, maxBackoff); err != nil {
+				return nil, fmt.Errorf("lockfile: %s waiting for %q to be released: %w", op, name, ErrLockTimeout)
+			}
+			continue
+		}
 		if rerr != nil {
 			return nil, fmt.Errorf("lockfile: %s held by an unreadable lock %q: %w", op, name, errors.Join(ErrLockUnknown, rerr))
 		}
@@ -99,20 +108,26 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 			continue
 		}
 		// A live owner holds it: wait with bounded backoff until the caller's deadline.
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if err := waitBackoff(ctx, &backoff, maxBackoff); err != nil {
 			return nil, fmt.Errorf("lockfile: %s is held by %s (pid %d on %s): %w", op, conflict.Operation, conflict.PID, conflict.Hostname, ErrLockTimeout)
-		case <-timer.C:
-		}
-		if backoff < maxBackoff {
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
 		}
 	}
+}
+
+// waitBackoff sleeps for the current backoff, then doubles it up to maxBackoff. It
+// returns ctx's error instead if ctx is done first.
+func waitBackoff(ctx context.Context, backoff *time.Duration, maxBackoff time.Duration) error {
+	timer := time.NewTimer(*backoff)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+	}
+	if *backoff < maxBackoff {
+		*backoff = min(*backoff*2, maxBackoff)
+	}
+	return nil
 }
 
 // collectorActive reports whether a live collector holds CollectorLockName, by reading
@@ -124,7 +139,8 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 func collectorActive(root, locksDir string, o Owner) (bool, error) {
 	raw, err := readLockFile(root, locksDir, CollectorLockName)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		// A collector lock whose removal is completing is a collector that has finished.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, fsx.ErrDeletePending) {
 			return false, nil
 		}
 		return false, fmt.Errorf("lockfile: collector lock %q is unreadable: %w", CollectorLockName, errors.Join(ErrLockUnknown, err))

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -225,6 +226,9 @@ func TestEffectFastTrustModeNeverReusable(t *testing.T) {
 // TestEffectUnreadableRootFailsClosed proves an unreadable watched root makes the
 // run record-but-not-reusable with effect-state-unavailable, never a hit.
 func TestEffectUnreadableRootFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows grants directory access regardless of POSIX mode bits, so chmod 000 cannot make a directory unreadable there")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can read any directory, so an unreadable root cannot be simulated")
 	}

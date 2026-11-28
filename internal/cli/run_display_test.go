@@ -8,18 +8,6 @@ import (
 	"testing"
 )
 
-// shAvailable reports whether /bin/sh exists; the display tests drive a real
-// multi-line command through it.
-func shAvailable(t *testing.T) {
-	t.Helper()
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("requires /bin/sh")
-	}
-}
-
-// fiveLines prints line1..line5 to stdout and exits 0.
-var fiveLines = []string{"/bin/sh", "-c", "for i in 1 2 3 4 5; do echo line$i; done"}
-
 func runShow(root string, args ...string) (int, string, string) {
 	return run(append([]string{"run", "show", "--root", root}, args...)...)
 }
@@ -27,10 +15,9 @@ func runShow(root string, args ...string) (int, string, string) {
 // TestRunDisplayTailMiss verifies tail mode prints only the bounded tail on a miss
 // while the full payload is stored and inspectable.
 func TestRunDisplayTailMiss(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 
-	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "tail:2", "--"}, fiveLines...)...)
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "tail:2", "--"}, childLines(t)...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -53,10 +40,9 @@ func TestRunDisplayTailMiss(t *testing.T) {
 
 // TestRunDisplayNoneMiss verifies none mode suppresses child output but stores it.
 func TestRunDisplayNoneMiss(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 
-	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "none", "--"}, fiveLines...)...)
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "none", "--"}, childLines(t)...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -71,10 +57,9 @@ func TestRunDisplayNoneMiss(t *testing.T) {
 
 // TestRunDisplayFullDefault verifies the default mode prints all output to stdout.
 func TestRunDisplayFullDefault(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 
-	code, stdout, _ := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, fiveLines...)...)
+	code, stdout, _ := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, childLines(t)...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d", code)
 	}
@@ -86,11 +71,10 @@ func TestRunDisplayFullDefault(t *testing.T) {
 // TestRunDisplayExitCodePreserved verifies every display mode returns the wrapped
 // command's exit code, including a non-zero one.
 func TestRunDisplayExitCodePreserved(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 	for _, mode := range []string{"full", "summary", "tail:3", "none"} {
 		// Vary the command per mode so each is a fresh miss (distinct cache key).
-		cmd := []string{"/bin/sh", "-c", "echo " + mode + "; exit 7"}
+		cmd := child(t, "out", mode, "exit", "7")
 		code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", mode, "--"}, cmd...)...)
 		if code != 7 {
 			t.Errorf("mode %s: exit = %d, want 7\nstderr: %q", mode, code, stderr)
@@ -101,15 +85,14 @@ func TestRunDisplayExitCodePreserved(t *testing.T) {
 // TestRunDisplayHitObeysMode verifies a cache hit honors the requested display mode
 // without altering stored payloads.
 func TestRunDisplayHitObeysMode(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 
 	// Miss with full display.
-	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, fiveLines...)...); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, childLines(t)...)...); code != 0 {
 		t.Fatalf("miss exit = %d, stderr = %q", code, stderr)
 	}
 	// Hit with tail:1 must replay only the last line from the store.
-	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "tail:1", "--"}, fiveLines...)...)
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "tail:1", "--"}, childLines(t)...)...)
 	if code != 0 {
 		t.Fatalf("hit exit = %d", code)
 	}
@@ -123,9 +106,8 @@ func TestRunDisplayHitObeysMode(t *testing.T) {
 
 // TestRunShowLastTailAndGrep verifies run show --last with --tail and --grep.
 func TestRunShowLastTailAndGrep(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
-	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, fiveLines...)...); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, childLines(t)...)...); code != 0 {
 		t.Fatalf("seed run exit = %d, stderr = %q", code, stderr)
 	}
 
@@ -172,15 +154,12 @@ func TestRunShowLastNoRun(t *testing.T) {
 // view still succeeds (byte-free), while an explicit output read (--stdout) performs
 // the integrity check and fails loud.
 func TestRunShowLastIsMetadataOnly(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
 	// Two distinct commands → two stored runs; the second is the newest.
-	if code, _, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "older"); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "older")...)...); code != 0 {
 		t.Fatalf("older run exit = %d, stderr = %q", code, stderr)
 	}
-	if code, _, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "newest"); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "newest")...)...); code != 0 {
 		t.Fatalf("newest run exit = %d, stderr = %q", code, stderr)
 	}
 
@@ -239,7 +218,6 @@ func decodeEnvelope(t *testing.T, stdout string, v any) {
 // machine document and no child bytes, so a full request never means output was shown.
 // Decoding the whole of stdout as one envelope is what proves no child bytes escaped.
 func TestRunJSONDisplayBlock(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 	var doc struct {
 		Display struct {
@@ -249,14 +227,14 @@ func TestRunJSONDisplayBlock(t *testing.T) {
 		} `json:"display"`
 	}
 
-	_, stdout, _ := run(append([]string{"run", "--root", root, "--cwd", root, "--json", "--display", "tail:3", "--"}, fiveLines...)...)
+	_, stdout, _ := run(append([]string{"run", "--root", root, "--cwd", root, "--json", "--display", "tail:3", "--"}, childLines(t)...)...)
 	decodeEnvelope(t, stdout, &doc)
 	if doc.Display.Mode != "tail" || doc.Display.TailLines != 3 || !doc.Display.Hidden {
 		t.Errorf("display block = %+v, want tail/3/hidden", doc.Display)
 	}
 
 	doc.Display.Mode, doc.Display.TailLines, doc.Display.Hidden = "", 0, false
-	_, stdout, _ = run(append([]string{"run", "--root", root, "--cwd", root, "--json", "--display", "full", "--"}, fiveLines...)...)
+	_, stdout, _ = run(append([]string{"run", "--root", root, "--cwd", root, "--json", "--display", "full", "--"}, childLines(t)...)...)
 	decodeEnvelope(t, stdout, &doc)
 	if doc.Display.Mode != "full" || doc.Display.TailLines != 0 || !doc.Display.Hidden {
 		t.Errorf("display block = %+v, want full/0/hidden", doc.Display)
@@ -265,9 +243,8 @@ func TestRunJSONDisplayBlock(t *testing.T) {
 
 // TestRunShowJSONSamples verifies run show --json --tail emits bounded samples.
 func TestRunShowJSONSamples(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
-	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, fiveLines...)...); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, childLines(t)...)...); code != 0 {
 		t.Fatalf("seed exit = %d, stderr = %q", code, stderr)
 	}
 	_, stdout, _ := runShow(root, "--last", "--json", "--tail", "2")
@@ -290,9 +267,8 @@ func TestRunShowJSONSamples(t *testing.T) {
 // TestRunShowJSONSamplesSingleStream verifies --json --stderr --grep samples only
 // the selected stream, leaving the other empty.
 func TestRunShowJSONSamplesSingleStream(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
-	cmd := []string{"/bin/sh", "-c", "echo out1; echo err1 1>&2"}
+	cmd := child(t, "out", "out1", "err", "err1")
 	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, cmd...)...); code != 0 {
 		t.Fatalf("seed exit = %d, stderr = %q", code, stderr)
 	}
@@ -322,9 +298,8 @@ func TestRunShowJSONSamplesSingleStream(t *testing.T) {
 // consumer branches on the near field, never on the document's top-level type, and
 // machine-readable performance facts always live under data.diagnostics.performance.
 func TestRunLsJSONOneObjectFamily(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
-	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, fiveLines...)...); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, childLines(t)...)...); code != 0 {
 		t.Fatalf("seed run exit = %d, stderr = %q", code, stderr)
 	}
 

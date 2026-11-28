@@ -3,6 +3,7 @@ package scanner_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -123,7 +124,9 @@ func TestFollowSymlinkRootEscapeRejected(t *testing.T) {
 	if s.Symlink.String() != filepath.Join(outside, "secret.txt") {
 		t.Errorf("skipped escape target = %q, want the link target", s.Symlink.String())
 	}
-	if s.Size <= 0 || s.Stat.MtimeNs == 0 {
+	// A Unix lstat reports a link's size as its target length; Windows reports 0
+	// for every reparse point, so only the mtime is a portable witness there.
+	if (s.Size <= 0 && runtime.GOOS != "windows") || s.Stat.MtimeNs == 0 {
 		t.Errorf("skipped escape lost the link's stat/size: size=%d stat=%+v", s.Size, s.Stat)
 	}
 	if s.Traversal.Followed {
@@ -299,8 +302,10 @@ func TestFollowSymlinkCycleRejected(t *testing.T) {
 	if !ok || cycle.Reason != worktree.ReasonSymlinkCycle {
 		t.Fatalf("expected a/loop to be a symlink-cycle skip, skipped=%v", res.MaterializeSkipped())
 	}
-	if cycle.Symlink.String() != "../a" {
-		t.Errorf("cycle target = %q, want ../a", cycle.Symlink.String())
+	// The recorded target is the link's content as stored; os.Symlink stores Windows
+	// link content with the native separator.
+	if want := filepath.FromSlash("../a"); cycle.Symlink.String() != want {
+		t.Errorf("cycle target = %q, want %q", cycle.Symlink.String(), want)
 	}
 	// The link is reached directly by the base walk (not through another symlink),
 	// and the cycle is detected from the link alone, so it is not marked followed.

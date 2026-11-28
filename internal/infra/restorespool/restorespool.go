@@ -107,12 +107,10 @@ func Open(layout paths.Layout, id restore.OperationID) (*Spool, error) {
 		_ = fsx.RemoveAt(dir, tmpName)
 		return nil, fmt.Errorf("restorespool: claiming spool for %s: %w", id.Short(), err)
 	}
-	// The name is claimed and the descriptor stays open, so the anonymous temp name
-	// has done its job and is removed; the spill lives on under opsName.
-	if err := fsx.RemoveAt(dir, tmpName); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
+	// The name is claimed. The anonymous temp name stays as a second link to the
+	// same spill until Discard removes the whole invocation-private directory:
+	// Windows refuses to unlink a name of a file this writer still holds open, and
+	// nothing ever reads or adopts the alias, so it needs no earlier removal.
 	bw := bufio.NewWriter(f)
 	return &Spool{
 		root:   layout.Root(),

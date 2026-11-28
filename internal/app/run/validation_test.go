@@ -357,6 +357,13 @@ func TestPublishedObservationsKeepTheWaivedBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The tracker holds the entry's frontier file open; close it before TempDir
+		// cleanup, which Windows cannot complete while that handle is live.
+		t.Cleanup(func() {
+			if err := tracker.Close(); err != nil {
+				t.Errorf("closing the absence tracker: %v", err)
+			}
+		})
 		for _, tc := range []struct {
 			path string
 			want worktree.AbsenceVerdict

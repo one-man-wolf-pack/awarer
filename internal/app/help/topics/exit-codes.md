@@ -79,6 +79,21 @@ it, names it, and tells you to remove it — the directory holds no `manifest.js
 so it is not a valid export, and the next run refuses the path rather than resuming
 into it.
 
+## A lock awa could not release
+
+A command that cannot release a lock it held reports it as an awa failure even when
+its work succeeded: exit 1 when nothing else failed, or the exit of its own failure
+with the release failure added to the message. Nothing it already did is undone. The
+message names it — the published checkpoint, the recorded run and its command's exit,
+the removed runs, the applied restore and its recovery reference, the repairs or gc
+deletions — so do not re-run a side-effecting command blindly. For `awa run` the exit
+is awa's 1, not the command's; `awa run log` keeps the command's own exit. Its
+`--display` view still prints, without the usual footer. An interrupted (130) or
+timed-out (6) lock wait keeps its exit and still names a lock it could not release,
+and a failed or interrupted `awa doctor --repair` names the repairs it completed.
+`--json` prints no document. `awa doctor` reports the lock left behind as stale once its owner
+has exited, and `awa doctor --repair` removes it.
+
 ## Wrapped children
 
 `awa run` is special: when the wrapped command actually executes, or a cache hit

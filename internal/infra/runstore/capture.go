@@ -326,7 +326,9 @@ func (p *pendingRun) Commit(ctx context.Context, entry runcache.RunEntry, obs ru
 	if err != nil {
 		return errors.Join(err, r.removeEntryDir(entry.ID))
 	}
-	if err := fsx.ReplaceBytesNoFollow(r.root, r.keyShardRel(entry.Key), keyFileName(entry.Key), ptrBytes, pointerPerm); err != nil {
+	// A concurrent Lookup may hold the old pointer open; the replacement admits that
+	// reader, which keeps the old bytes, where an ordinary Windows rename would refuse.
+	if err := fsx.ReplaceReadBytesNoFollow(r.root, r.keyShardRel(entry.Key), keyFileName(entry.Key), ptrBytes, pointerPerm); err != nil {
 		// The write may have created the pointer file before failing (e.g. a
 		// post-rename sync error), so remove the pointer as well as the entry. Surface
 		// any rollback error too: the caller must know if the store may hold an orphan,

@@ -35,7 +35,8 @@ metadata-preserving edits or a crash, not a routine step. Neither
 
 `awa doctor` reports on the checks it runs: store integrity, locks, the `.awa/`
 git guard, permissions, and a bounded set of privacy hints. A clean result says
-those checks found nothing. Its `store:` line is the logical size of `.awa/` under
+those checks found nothing; on Windows the permission check does not run at all
+(`windows-acl-unassessed`), so `ok` says nothing about the `.awa/` ACLs. Its `store:` line is the logical size of `.awa/` under
 a bounded walk; a `store-capacity-threshold` warning says that size reached
 `doctor.store_warning_size`, not that anything is damaged or safe to delete.
 `--capacity` sizes only the directories the effect-root selectors name, within its

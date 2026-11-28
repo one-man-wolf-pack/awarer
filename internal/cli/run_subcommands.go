@@ -873,7 +873,7 @@ func runRunRm(w *output.Writer, inv invocation) error {
 
 	res, err := svc.Rm(inv.invCtx(), req)
 	if err != nil {
-		return classifyRunError(err)
+		return classifyWithRelease(err, rmCompleted(res), classifyRunError)
 	}
 
 	if inv.options.JSON {
@@ -881,6 +881,30 @@ func runRunRm(w *output.Writer, inv invocation) error {
 	}
 	renderRmHuman(w, res)
 	return nil
+}
+
+// rmCompleted states which runs a failed removal had already removed, empty when it
+// had removed none. They stay removed; the list is bounded, the count is not.
+func rmCompleted(res apprun.RmResult) string {
+	if res.DryRun {
+		return ""
+	}
+	ids := make([]string, 0, len(res.Removed)+len(res.RemovedUnreadable))
+	for _, e := range res.Removed {
+		ids = append(ids, e.ID.Short())
+	}
+	for _, u := range res.RemovedUnreadable {
+		ids = append(ids, u.ID.Short())
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	const shown = 5
+	list := strings.Join(ids[:min(len(ids), shown)], ", ")
+	if len(ids) > shown {
+		list += ", …"
+	}
+	return fmt.Sprintf("%d run(s) were removed (%s)", len(ids), list)
 }
 
 // renderRmHuman prints the human "run rm" report: one row per target, readable runs

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -152,12 +151,9 @@ func TestRunStdinSelectionUsageErrors(t *testing.T) {
 // TestRunStdinTokensAfterTerminatorReachTheChild proves the mandatory "--" keeps a
 // child's own --stdin tokens literal: they are neither parsed nor validated by awa.
 func TestRunStdinTokensAfterTerminatorReachTheChild(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
 
-	code, stdout, stderr := run("run", "--root", root, "--cwd", root, "--stdin", "null", "--", "/bin/echo", "--stdin", "pipe", "--allow-tty")
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--stdin", "null", "--"}, child(t, "echo", "--stdin", "pipe", "--allow-tty")...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -169,15 +165,12 @@ func TestRunStdinTokensAfterTerminatorReachTheChild(t *testing.T) {
 // TestRunWritesToProvidedStreams verifies the run command streams a wrapped
 // command's output — on both a miss and a hit replay — to the writers passed to
 // cli.Run, never to the process globals. Run with --root/--cwd so no chdir is
-// needed; the command executes for real, so it requires /bin/echo.
+// needed; the command executes for real, through the compiled child helper.
 func TestRunWritesToProvidedStreams(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
 
 	// Miss: the command's stdout must land in the provided stdout buffer.
-	code, stdout, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "hello-streams")
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "hello-streams")...)...)
 	if code != 0 {
 		t.Fatalf("first run exit = %d, stderr = %q", code, stderr)
 	}
@@ -186,7 +179,7 @@ func TestRunWritesToProvidedStreams(t *testing.T) {
 	}
 
 	// Hit: the replayed output must use the provided stdout buffer too.
-	code, stdout, stderr = run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "hello-streams")
+	code, stdout, stderr = run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "hello-streams")...)...)
 	if code != 0 {
 		t.Fatalf("second run exit = %d", code)
 	}
@@ -203,12 +196,9 @@ func TestRunWritesToProvidedStreams(t *testing.T) {
 // command's argv verbatim, never reinterpreted as awa flags, so they reach the child and
 // awa does not emit its own JSON envelope.
 func TestRunPassesGlobalLookingFlagsToChildAfterTerminator(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
 
-	code, stdout, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "--json", "--root", "payload")
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "--json", "--root", "payload")...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -228,13 +218,10 @@ func TestRunPassesGlobalLookingFlagsToChildAfterTerminator(t *testing.T) {
 // query once "--" has handed argv to the wrapped command: the child receives it
 // verbatim and awa prints no version of its own.
 func TestRunPassesVersionFlagToChildAfterTerminator(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
 	_, awaVersion, _ := run("version")
 
-	code, stdout, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "child-arg", "--version")
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "child-arg", "--version")...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -249,12 +236,9 @@ func TestRunPassesVersionFlagToChildAfterTerminator(t *testing.T) {
 // TestRunPassesSkillFlagToChildAfterTerminator proves root "--skill" is not an awa
 // token inside a wrapped command line: after "--" it stays the child's argv.
 func TestRunPassesSkillFlagToChildAfterTerminator(t *testing.T) {
-	if _, err := os.Stat("/bin/echo"); err != nil {
-		t.Skip("requires /bin/echo")
-	}
 	root := initProject(t)
 
-	code, stdout, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/echo", "child-arg", "--skill")
+	code, stdout, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t, "echo", "child-arg", "--skill")...)...)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/domain/evidence"
 	"awarer/internal/domain/runcache"
 )
@@ -54,7 +55,7 @@ type rmTarget struct {
 // a not-found error, an ambiguous prefix is reported as such, and a partial
 // deletion failure is surfaced rather than hidden. DryRun reports the targets
 // without removing anything.
-func (s *Service) Rm(ctx context.Context, req RmRequest) (RmResult, error) {
+func (s *Service) Rm(ctx context.Context, req RmRequest) (_ RmResult, err error) {
 	targets, err := s.rmTargets(ctx, req)
 	if err != nil {
 		return RmResult{}, err
@@ -63,11 +64,12 @@ func (s *Service) Rm(ctx context.Context, req RmRequest) (RmResult, error) {
 	// Hold a presence lock across the actual deletions so a concurrent destructive
 	// gc does not race the removal. A dry run deletes nothing, so it never locks.
 	if !req.DryRun && len(targets) > 0 && s.deps.RmLocks != nil {
-		release, err := s.deps.RmLocks.Acquire()
-		if err != nil {
-			return RmResult{}, err
+		release, lerr := s.deps.RmLocks.Acquire()
+		if lerr != nil {
+			return RmResult{}, lerr
 		}
-		defer func() { _ = release() }()
+		// The runs already removed stay removed and are returned with the failure.
+		defer func() { err = lockrelease.Join(err, release()) }()
 	}
 	for _, t := range targets {
 		if !req.DryRun {

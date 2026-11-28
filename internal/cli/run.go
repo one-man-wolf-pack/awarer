@@ -15,6 +15,7 @@ import (
 
 	"awarer/internal/app"
 	"awarer/internal/app/effectobserve"
+	"awarer/internal/app/lockrelease"
 	apprun "awarer/internal/app/run"
 	"awarer/internal/app/scanner"
 	domainconfig "awarer/internal/domain/config"
@@ -555,11 +556,20 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 		Stderr: errW,
 	})
 	if err != nil {
-		var refusal *apprun.EnvRequirementError
-		if errors.As(err, &refusal) {
-			return envRequirementRefusal(refusal.Requirement, resolved.OriginOf("run.required_env"))
+		// A run whose lock failed to release still ran: its record and child outcome are
+		// reported with the failure, and the exit is awa's, not the child's. The output
+		// the requested display holds is shown first; the footer is not, since the
+		// invocation failed.
+		if !inv.options.JSON {
+			renderReleaseFailedRunDisplay(w, svc, mode, res, err, ringOut, ringErr)
 		}
-		return classifyRunError(err)
+		return classifyWithRelease(err, runCompleted(res), func(err error) error {
+			var refusal *apprun.EnvRequirementError
+			if errors.As(err, &refusal) {
+				return envRequirementRefusal(refusal.Requirement, resolved.OriginOf("run.required_env"))
+			}
+			return classifyRunError(err)
+		})
 	}
 
 	// The inline cache diagnosis is presentation, not correctness: a failure to build
@@ -933,6 +943,31 @@ func renderHitDisplay(w *output.Writer, svc *apprun.Service, mode inspect.Displa
 	return nil
 }
 
+// renderReleaseFailedRunDisplay shows the requested display of a run that completed
+// — executed, or selected from the cache — but whose lock release then failed. Only
+// a release-only failure qualifies; an operation's own failure keeps its existing
+// presentation, which shows no display. The display owners are the ordinary ones, so a miss draws on its live rings
+// (full output already streamed, none stays silent) and a hit replays through the
+// stored-output path. A display failure is reported as a note and never replaces the
+// release failure the command exits with.
+func renderReleaseFailedRunDisplay(w *output.Writer, svc *apprun.Service, mode inspect.DisplayMode, res apprun.Result, err error, ringOut, ringErr *inspect.LineRing) {
+	released, primary := lockrelease.Split(err)
+	if len(released) == 0 || primary != nil {
+		return
+	}
+	switch {
+	case res.Status == runcache.CacheHit && !res.RunID.IsZero():
+		if derr := renderHitDisplay(w, svc, mode, res); derr != nil {
+			w.Diagnostic("note: could not display the replayed output: " + derr.Error())
+		}
+	case !res.Execution.StartedAt.IsZero():
+		renderMissDisplay(w, mode, res, ringOut, ringErr)
+	}
+}
+
+// runLocks lets a test wrap the run presence lock; production uses it unchanged.
+var runLocks = func(l apprun.LockAcquirer) apprun.LockAcquirer { return l }
+
 // renderMissDisplay renders a freshly executed run's output. Full output already
 // streamed live, so full/none print nothing more here; tail and summary draw from
 // the in-memory rings the live stream filled.
@@ -1228,7 +1263,7 @@ func buildRunService(ctx context.Context, layout paths.Layout, cfg domainconfig.
 		Clock:          realClock{},
 		Hasher:         hasher,
 		AwaVersion:     app.VersionString(),
-		Locks:          newPresenceLocker(ctx, layout, lockfile.OpRun, cfg.Locks.Timeout.Duration()),
+		Locks:          runLocks(newPresenceLocker(ctx, layout, lockfile.OpRun, cfg.Locks.Timeout.Duration())),
 		RmLocks:        newPresenceLocker(ctx, layout, lockfile.OpRunRm, cfg.Locks.Timeout.Duration()),
 	})
 	return svc, cleanup, nil
@@ -1386,6 +1421,22 @@ func requirementSource(origin domainconfig.Layer) string {
 // envNameText renders a configured environment variable name with the command escapes,
 // so a control character in a name cannot reach the terminal.
 func envNameText(name string) string { return commandText([]string{name}) }
+
+// runCompleted states what a run had done when it returned with a failure, empty
+// when nothing was: the stored record it replayed or wrote, and the command's own
+// exit, which the record keeps whatever awa exits with.
+func runCompleted(res apprun.Result) string {
+	switch {
+	case res.RunID.IsZero() && res.Execution.StartedAt.IsZero():
+		return ""
+	case res.RunID.IsZero():
+		return fmt.Sprintf("the command ran and exited %d; nothing was recorded", res.ExitCode)
+	case res.Status == runcache.CacheHit:
+		return fmt.Sprintf("run %s was replayed from the cache with its recorded exit %d", res.RunID, res.ExitCode)
+	default:
+		return fmt.Sprintf("the command ran and exited %d; run %s was recorded", res.ExitCode, res.RunID)
+	}
+}
 
 func classifyRunError(err error) error {
 	if c := interruptError(err); c != nil {

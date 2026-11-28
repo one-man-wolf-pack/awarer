@@ -208,15 +208,19 @@ func AcquirePresence(ctx context.Context, root, locksDir string, op Operation, o
 		}
 		active, err := collectorActive(root, locksDir, o)
 		if err != nil {
-			_ = removeLockFile(root, locksDir, name)
-			return nil, err
+			return nil, errors.Join(err, withdrawPresence(root, locksDir, name))
 		}
 		if !active {
 			return &Lease{root: root, locksDir: locksDir, name: name, rec: rec, state: LeaseAcquired}, nil
 		}
 		// A collector is running: drop our token so it never blocks gc, then wait and
-		// retry once the collector has released its lock.
-		_ = removeLockFile(root, locksDir, name)
+		// retry once the collector has released its lock. The retry republishes this
+		// same name, so it is only legal once the token is confirmed gone. A token that
+		// could not be removed is still on disk as a live writer the collector waits for,
+		// and publishing over it would only fail as an existing file; stop and report it.
+		if err := withdrawPresence(root, locksDir, name); err != nil {
+			return nil, err
+		}
 		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -274,7 +278,8 @@ func AcquireExclusive(ctx context.Context, root, locksDir, name string, op Opera
 // retains and reports when a writer is present, a repair waits the in-flight writers
 // out. New writers cannot start meanwhile — they stand down for the held collector
 // lock — so the wait is bounded; if it is not reached before ctx expires (or the
-// scan fails), the lock is released and the error is returned. gc instead pairs a
+// scan fails), the lock is released and the error is returned — an AbandonError when
+// that release fails too. gc instead pairs a
 // plain AcquireExclusive with its own abort-on-writer check.
 func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Operation, owner Owner) (*Lease, error) {
 	o := owner.withDefaults()
@@ -294,12 +299,10 @@ func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Op
 		// doctor's read-only diagnosis surfaces the lock for the user to resolve.
 		state, detail, perr := WriterPresent(root, locksDir, o.Now(), o.StaleAfter, o.Hostname, o.Alive)
 		if perr != nil {
-			_ = lease.Release()
-			return nil, fmt.Errorf("lockfile: %s cannot verify the store is idle: %w", op, perr)
+			return nil, abandon(fmt.Errorf("lockfile: %s cannot verify the store is idle: %w", op, perr), lease)
 		}
 		if state == EntryUnknown {
-			_ = lease.Release()
-			return nil, fmt.Errorf("lockfile: %s cannot proceed, %s: %w", op, detail, ErrLockUnknown)
+			return nil, abandon(fmt.Errorf("lockfile: %s cannot proceed, %s: %w", op, detail, ErrLockUnknown), lease)
 		}
 		if state != EntryActive {
 			return lease, nil
@@ -308,8 +311,7 @@ func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Op
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			_ = lease.Release()
-			return nil, fmt.Errorf("lockfile: %s timed out waiting for an active writer to finish (%s): %w", op, detail, ErrLockTimeout)
+			return nil, abandon(fmt.Errorf("lockfile: %s timed out waiting for an active writer to finish (%s): %w", op, detail, ErrLockTimeout), lease)
 		case <-timer.C:
 		}
 		if backoff < maxBackoff {
@@ -319,6 +321,29 @@ func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Op
 			}
 		}
 	}
+}
+
+// AbandonError is an acquisition that gave up after it had already taken a lease and
+// then failed to release that lease, so the lock is still on disk. Err is why it gave
+// up and decides how the failure is classified; Release is kept beside it so a caller
+// that rewrites Err — an interruption reported as such — still reports the lock.
+type AbandonError struct {
+	Err     error
+	Release error
+}
+
+func (e *AbandonError) Error() string { return e.Err.Error() + "; " + e.Release.Error() }
+
+// Unwrap exposes both failures to errors.Is and errors.As.
+func (e *AbandonError) Unwrap() []error { return []error{e.Err, e.Release} }
+
+// abandon releases a lease an acquisition is giving up for err, returning err alone
+// when the release succeeds and an AbandonError when it does not.
+func abandon(err error, lease *Lease) error {
+	if rerr := lease.Release(); rerr != nil {
+		return &AbandonError{Err: err, Release: rerr}
+	}
+	return err
 }
 
 // WriterPresent reports the state of the most significant lock — other than the
@@ -409,6 +434,16 @@ func removeLockFile(root, locksDir, name string) error {
 	}
 	defer func() { _ = dir.Close() }()
 	return fsx.RemoveAt(dir, name)
+}
+
+// withdrawPresence removes this writer's own presence token before it gives up or
+// waits. An already-absent token is withdrawn; any other failure is returned with the
+// token's name, because the token then still stands as a writer on disk.
+func withdrawPresence(root, locksDir, name string) error {
+	if err := removeLockFile(root, locksDir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lockfile: withdrawing presence lock %q: %w", name, err)
+	}
+	return nil
 }
 
 // randSuffix returns a short random hex string used to make a presence token's name

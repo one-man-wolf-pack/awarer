@@ -2,8 +2,6 @@ package acceptance
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,7 +13,9 @@ import (
 func TestAcceptanceReviewUX(t *testing.T) {
 	root := initProject(t)
 	write(t, root, "src/example.txt", "ok\n")
-	writeExec(t, root, "validate", "#!/bin/sh\nexit 0\n")
+	// The validation command is the suite's compiled helper rather than a shell
+	// script, so it runs as an ordinary executable on every platform.
+	validate := helper(t)
 
 	if code, _, stderr := awa(t, root, "checkpoint", "-m", "specific review checkpoint"); code != 0 {
 		t.Fatalf("checkpoint exit = %d, stderr = %q", code, stderr)
@@ -35,7 +35,7 @@ func TestAcceptanceReviewUX(t *testing.T) {
 
 	// A validation run prints the compact footer: state, run id, cwd, exit, and the
 	// inspection command.
-	code, _, stderr := awa(t, root, "run", "--display", "tail:20", "--", "./validate")
+	code, _, stderr := awa(t, root, "run", "--display", "tail:20", "--", validate)
 	if code != 0 {
 		t.Fatalf("run exit = %d, stderr = %q", code, stderr)
 	}
@@ -156,7 +156,7 @@ func TestAcceptanceReviewUX(t *testing.T) {
 	}
 
 	// run explain reports a reason consistent with run ls --near.
-	code, exStdout, exStderr := awa(t, root, "run", "explain", "--", "./validate")
+	code, exStdout, exStderr := awa(t, root, "run", "explain", "--", validate)
 	if code != 0 {
 		t.Fatalf("run explain exit = %d", code)
 	}
@@ -250,17 +250,5 @@ func TestAcceptanceReviewUX(t *testing.T) {
 	}
 	if !sawExplain {
 		t.Errorf("review next = %+v, want a run-explain suggestion with argv", rv.Next)
-	}
-}
-
-// writeExec writes an executable script file under the project root.
-func writeExec(t *testing.T, root, name, content string) {
-	t.Helper()
-	p := filepath.Join(root, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
-		t.Fatal(err)
 	}
 }

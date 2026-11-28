@@ -130,7 +130,7 @@ func localeReader(t *testing.T) string {
 			localeReaderErr = err
 			return
 		}
-		localeReaderBin = filepath.Join(dir, "localereader")
+		localeReaderBin = filepath.Join(dir, exeName("localereader"))
 		build := exec.Command("go", "build", "-o", localeReaderBin, src)
 		build.Stderr = os.Stderr
 		localeReaderErr = build.Run()

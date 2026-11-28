@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -130,8 +131,7 @@ func TestGcPartialFailureExitsNonZero(t *testing.T) {
 		t.Skip("root bypasses directory permissions")
 	}
 	root := initProject(t)
-	// A stale temp artifact GC will try to remove, in a temp dir we then make
-	// read-only so the unlink fails.
+	// A stale temp artifact GC will try to remove, whose unlink we then make fail.
 	tmpDir := filepath.Join(root, ".awa", "store", "tmp")
 	stale := filepath.Join(tmpDir, "blob-stale")
 	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
@@ -141,10 +141,7 @@ func TestGcPartialFailureExitsNonZero(t *testing.T) {
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(tmpDir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(tmpDir, 0o755) })
+	blockDeletion(t, tmpDir, stale)
 
 	// JSON form: a partial failure must surface in the envelope and exit non-zero.
 	code, stdout, _ := run("gc", "--root", root, "--json")
@@ -200,4 +197,24 @@ func TestGcRemovesOldCheckpointAndDoctorClean(t *testing.T) {
 	if !strings.Contains(dout, "health: ok") {
 		t.Fatalf("doctor not healthy after gc: %q", dout)
 	}
+}
+
+// blockDeletion makes the removal of file from dir fail with a real platform
+// error. Unix refuses an unlink from a directory without write permission; Windows
+// ignores that mode bit on directories but refuses to delete a file another handle
+// holds open without delete sharing, which is exactly how os.Open opens it.
+func blockDeletion(t *testing.T, dir, file string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		f, err := os.Open(file) //nolint:gosec // test fixture path
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }

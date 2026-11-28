@@ -18,8 +18,11 @@ import (
 	"os"
 	"time"
 
+	"awarer/internal/app/lockrelease"
 	domconfig "awarer/internal/domain/config"
 	"awarer/internal/domain/doctor"
+	"awarer/internal/domain/paths"
+	"awarer/internal/infra/checkpointjson"
 	"awarer/internal/infra/fsx"
 	"awarer/internal/infra/gitmeta"
 	"awarer/internal/infra/lockfile"
@@ -95,6 +98,12 @@ type Service struct {
 	sizeTree     sizeTreeFunc
 	watched      WatchedLimits
 	listWatched  listDirFunc
+	// permissions is the platform's permission-check method; tests substitute the
+	// other platform's to cover both projections on one host.
+	permissions doctor.PermissionCheck
+	// removeRemnant removes one incomplete checkpoint publication; tests act between
+	// removals through it.
+	removeRemnant func(context.Context, paths.Layout, doctor.RepairAction) (checkpointjson.Remnant, error)
 }
 
 // New builds a Service, filling in real-environment defaults for any zero-valued
@@ -102,16 +111,18 @@ type Service struct {
 // project root unless Deps.Git was supplied.
 func New(d Deps) *Service {
 	s := &Service{
-		now:          d.Now,
-		hostname:     d.Hostname,
-		processAlive: d.ProcessAlive,
-		staleAfter:   d.StaleAfter,
-		git:          d.Git,
-		locks:        d.Locks,
-		sizing:       d.Sizing,
-		sizeTree:     fsx.SizeTreeWithin,
-		watched:      d.Watched.withDefaults(),
-		listWatched:  eachScanDirEntry,
+		now:           d.Now,
+		hostname:      d.Hostname,
+		processAlive:  d.ProcessAlive,
+		staleAfter:    d.StaleAfter,
+		git:           d.Git,
+		locks:         d.Locks,
+		sizing:        d.Sizing,
+		sizeTree:      fsx.SizeTreeWithin,
+		watched:       d.Watched.withDefaults(),
+		listWatched:   eachScanDirEntry,
+		permissions:   platformPermissionCheck,
+		removeRemnant: removeRemnant,
 	}
 	if s.sizing.MaxEntries <= 0 {
 		s.sizing.MaxEntries = defaultSizingMaxEntries
@@ -139,10 +150,13 @@ func New(d Deps) *Service {
 // Run performs every subsystem check and, when Request.Repair is set, executes the
 // safe repairs derived from the repairable findings. It returns a DoctorResult
 // whose health and summary are derived from the findings. It returns a non-nil
-// error only for a failure that prevents diagnosis at all (for example the project
-// layout cannot be resolved); ordinary corruption is reported as findings, never as
-// an error, so a damaged project still produces a full report.
-func (s *Service) Run(ctx context.Context, req Request) (doctor.DoctorResult, error) {
+// error only for a failure that prevents diagnosis or the repair pass (for example
+// the project layout cannot be resolved, or an interruption); ordinary corruption is
+// reported as findings, never as an error, so a damaged project still produces a full
+// report. A repair pass stopped part-way, or whose lock release failed, returns the
+// report of the repairs it completed with the error; that report is not a complete
+// diagnosis.
+func (s *Service) Run(ctx context.Context, req Request) (_ doctor.DoctorResult, err error) {
 	layout, err := req.Project.Paths()
 	if err != nil {
 		return doctor.DoctorResult{}, err
@@ -196,20 +210,28 @@ func (s *Service) Run(ctx context.Context, req Request) (doctor.DoctorResult, er
 		// gc, and the acquirer waits out any writer already in flight while new writers
 		// stand down for the lock. A failure to reach exclusive access in time is a
 		// lock-timeout error, distinct from corruption. Diagnosis above is read-only and
-		// unlocked.
+		// unlocked. A failed release is reported with the completed repairs, which
+		// stand.
 		if s.locks != nil {
-			release, err := s.locks.Acquire()
-			if err != nil {
-				return doctor.DoctorResult{}, err
+			release, lerr := s.locks.Acquire()
+			if lerr != nil {
+				return doctor.DoctorResult{}, lerr
 			}
-			defer func() { _ = release() }()
+			defer func() { err = lockrelease.Join(err, release()) }()
 		}
+		// A pass that stops early — a cancellation — has still made the repairs before
+		// it; the report of those is returned with the error, never as a clean finish.
 		if err := s.repair(ctx, layout, rep); err != nil {
-			return doctor.DoctorResult{}, err
+			return s.result(rep, capacity, watched), err
 		}
 	}
 
-	return doctor.NewResult(rep.passed, rep.findings).WithStoreCapacity(capacity).WithWatchedRoots(watched), nil
+	return s.result(rep, capacity, watched), nil
+}
+
+func (s *Service) result(rep *report, capacity doctor.StoreCapacity, watched doctor.WatchedRootAudit) doctor.DoctorResult {
+	return doctor.NewResult(rep.passed, rep.findings).WithStoreCapacity(capacity).WithWatchedRoots(watched).
+		WithPermissionCheck(s.permissions)
 }
 
 // report accumulates the outcome of the subsystem checks: a count of checks that

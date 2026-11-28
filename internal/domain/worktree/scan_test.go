@@ -2,6 +2,7 @@ package worktree_test
 
 import (
 	"bytes"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func validMeta(t *testing.T) worktree.ScanMetadata {
 	}
 	return worktree.ScanMetadata{
 		ScanID:      id,
-		Root:        "/tmp/proj",
+		Root:        nativeRoot(t, "proj"),
 		ConfigHash:  cfgHash,
 		TrustMode:   config.TrustNormal,
 		StartedAt:   time.Unix(0, 1000),
@@ -85,7 +86,9 @@ func TestScanMetadataRejectsFastSignatureMismatch(t *testing.T) {
 }
 
 func TestScanMetadataRejectsBadRoot(t *testing.T) {
-	for _, root := range []string{".", "../x", "relative/path", "/x/", " /x ", "/x/../y"} {
+	x := nativeRoot(t, "x")
+	sep := string(filepath.Separator)
+	for _, root := range []string{".", "../x", "relative/path", x + sep, " " + x + " ", x + sep + ".." + sep + "y"} {
 		m := validMeta(t)
 		m.Root = root
 		if err := m.Validate(); err == nil {
@@ -93,7 +96,7 @@ func TestScanMetadataRejectsBadRoot(t *testing.T) {
 		}
 	}
 	m := validMeta(t)
-	m.Root = "/clean/abs"
+	m.Root = nativeRoot(t, "clean", "abs")
 	if err := m.Validate(); err != nil {
 		t.Errorf("Validate rejected a clean absolute root: %v", err)
 	}
@@ -105,4 +108,16 @@ func TestScanMetadataRejectsUnknownOmittedFields(t *testing.T) {
 	if err := m.Validate(); err == nil {
 		t.Errorf("Validate accepted unknown omitted stat fields")
 	}
+}
+
+// nativeRoot is an absolute, cleaned path on the host platform. A POSIX literal such
+// as "/tmp/proj" is volume-less, so Windows' filepath.IsAbs rejects it and a
+// valid-metadata oracle would fail for the fixture rather than the rule.
+func nativeRoot(t *testing.T, elem ...string) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join(elem...))
+	if err != nil {
+		t.Fatalf("resolving a fixture root: %v", err)
+	}
+	return root
 }

@@ -112,7 +112,7 @@ func helper(t *testing.T) string {
 			helperErr = err
 			return
 		}
-		helperBin = filepath.Join(dir, "helper")
+		helperBin = filepath.Join(dir, exeName("helper"))
 		build := exec.Command("go", "build", "-o", helperBin, src)
 		build.Stderr = os.Stderr
 		helperErr = build.Run()

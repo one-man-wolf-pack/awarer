@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -232,6 +233,9 @@ func TestDoctorKeepsIncompleteCheckpointWithUnknownContent(t *testing.T) {
 // actually left rather than one fixed outcome: where the signal lands relative to the
 // publication is not controllable from outside the process.
 func TestCheckpointSIGINTLeavesNothingOrARepairableRemnant(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Process.Signal cannot deliver an interrupt on Windows, so this SIGINT witness has no Windows equivalent")
+	}
 	root := initProject(t)
 	for i := 0; i < 3000; i++ {
 		write(t, root, filepath.Join("src", "f"+strconv.Itoa(i)+".txt"), strconv.Itoa(i))

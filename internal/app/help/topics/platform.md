@@ -15,11 +15,9 @@ linux/amd64      Linux — the CI runtime platform: the whole test suite and rac
                  the default branch
 darwin/arm64     macOS — the development platform, exercised interactively every
                  day, but not covered by CI
-windows/amd64    Windows — compile-only, plus a narrow CI runtime suite for the
-                 filesystem primitives, the worktree mutation restore writes
-                 through (including symbolic links, which that lane requires
-                 rather than skips), and the documentation export, where its
-                 semantics differ enough to decide correctness
+windows/amd64    Windows — the whole ordinary test suite at runtime in CI on
+                 every change, with symbolic-link capability required rather
+                 than skipped; no race detector or stress suite there
 freebsd/amd64    FreeBSD — compile-only, plus a focused CI runtime suite in a
                  FreeBSD 15.1 (x86_64) virtual machine on each push to the
                  default branch, covering the filesystem primitives, the private
@@ -41,7 +39,7 @@ and that is the oldest macOS its runtime supports. The Homebrew formula is a
 source build compiled by Homebrew's own Go dependency, so it follows the macOS
 versions Homebrew supports rather than a version this project pins.
 
-Windows and FreeBSD both carry a focused runtime suite, but they do not carry the
+Windows and FreeBSD both carry a runtime suite, but they do not carry the
 same local-filesystem guarantees. FreeBSD runs the same native implementations as
 Linux and macOS: descriptor-relative no-follow operations, so an operation reaches
 its target through the directory it opened and a path swapped underneath it cannot
@@ -51,7 +49,15 @@ inode, and link-count fields in a scan signature. Windows exposes none of those,
 and its lane proves the weaker behavior it actually runs — the final path component
 is checked before the open rather than as part of it, an already-open directory is
 re-resolved by name, the exclusive lock is a best-effort file-content protocol, and
-those four stat fields are recorded as unavailable rather than guessed.
+those four stat fields are recorded as unavailable rather than guessed. Passing the
+suite qualifies the ordinary workflows on Windows; it does not upgrade those weaker
+guarantees to the Unix ones.
+
+On Windows the test suite needs the create-symbolic-link privilege (developer mode
+or an elevated process) so that its link cases run instead of being skipped; awa
+itself needs it only to restore a recorded symbolic link. Doctor does not inspect
+Windows ACLs: its permission check reports `windows-acl-unassessed`, which is a
+stated limit rather than a pass (see [awa help doctor](doctor.md)).
 
 Two consequences worth naming, because the ordering above is not the intuitive
 one: macOS is the most-used platform but the least automatically verified, and
@@ -61,7 +67,9 @@ developed on.
 ## Filesystem assumptions
 
 - awa relies on local-filesystem semantics: flock advisory locks, atomic rename
-  and hard-link publication, and owner-private permissions.
+  and hard-link publication, and owner-private permissions. On Windows those
+  permissions are whatever the `.awa/` ACLs grant; awa neither sets nor checks
+  them.
 - Network filesystems (NFS, SMB) are best-effort. Their locking and
   atomic-rename guarantees can differ, so concurrent use across hosts is not
   supported.
@@ -76,7 +84,21 @@ developed on.
   case-insensitive filesystems as best-effort.
 - symlinks and hardlinks follow the scanner/checkpoint policy: symlinks are not
   followed by default (see `follow_symlinks` / `symlink_max_depth`), and a
-  hardlink is treated as a regular file for content identity.
+  hardlink is treated as a regular file for content identity. On Windows a
+  directory listing can keep stale size and time for one name of a hard-linked
+  file after a write through another, so the scan reads a regular file's metadata
+  from the file itself before trusting the index. Releases before that
+  correction could record such a name with its previous size and hash; those
+  checkpoints stay readable and unchanged, but cannot be certified as coherent
+  observations of hard-linked files — take a fresh checkpoint rather than rely on
+  them.
+- a project root may be reached through a symbolic link — a linked working
+  directory, or `--root` naming a link. Releases before the scan entered such a
+  root walked nothing beneath it, on every platform, so a checkpoint taken that way
+  could record an empty tree and `changes` could report every file as deleted.
+  Those checkpoints stay readable and unchanged, but their completeness cannot be
+  certified; take a fresh checkpoint rather than rely on them. Nothing needs
+  deleting, and an empty checkpoint is not by itself a sign of this.
 - `.awa/` is assumed to be local, private state on the same filesystem as the
   project.
 

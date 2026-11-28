@@ -125,7 +125,11 @@ jobs:
   # Runtime proof on the shipped platform whose filesystem semantics differ most from the
   # development ones: Windows has no openat, no O_NOFOLLOW, and different rules for
   # removing an open or read-only file, so a cross-build's compile confidence is not
-  # enough for the packages below.
+  # enough. The lane runs the whole ordinary suite rather than a package allowlist: an
+  # allowlist left every ordinary workflow (checkpoint, run, restore, gc, doctor, the
+  # CLI and the acceptance scenarios) unexercised on the platform. Tests whose physical
+  # precondition Windows lacks (POSIX mode bits, non-UTF-8 names) carry their own narrow
+  # platform boundary; nothing is excluded here.
   #
   # Symlink capability is a fail-loud precondition. Windows grants the create-symlink
   # privilege only in developer mode or to an elevated process, and a run whose symlink
@@ -135,10 +139,13 @@ jobs:
   #
   # Secret-free by decision. It runs `go test` directly and installs no task runner for
   # the same reason: this lane is a platform-evidence inventory owned by the workflow,
-  # not a second cross-platform command surface.
+  # not a second cross-platform command surface. The whole module graph is hydrated
+  # first because the licence tool's tests list every module, not only the linked ones.
   windows-portability:
     runs-on: blacksmith-4vcpu-windows-2025
-    timeout-minutes: 15
+    # The whole suite took about seven minutes on two parallel packages under x64
+    # emulation; this bound leaves room for a cold build cache, not for a hang.
+    timeout-minutes: 20
     env:
       AWA_REQUIRE_SYMLINK_TESTS: "1"
     steps:
@@ -146,22 +153,41 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # The suite drives Git and, in some acceptance scenarios, sh. Neither is assumed:
+      # a missing Git fails here by name, and a missing sh is taken from the Git for
+      # Windows installation the runner already has and put on this job's PATH only.
+      # Nothing is installed and no machine setting changes.
+      - name: preflight (Go, Git and sh)
+        shell: pwsh
+        run: |
+          go version
+          $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $git) { throw "git is not on PATH; the suite needs it" }
+          git --version
+          if (-not (Get-Command sh -CommandType Application -ErrorAction SilentlyContinue)) {
+            $dir = Split-Path $git.Source
+            $found = $null
+            foreach ($i in 1..3) {
+              foreach ($rel in 'bin', 'usr\bin') {
+                $candidate = Join-Path $dir $rel
+                if (-not $found -and (Test-Path (Join-Path $candidate 'sh.exe'))) { $found = $candidate }
+              }
+              $dir = Split-Path $dir
+            }
+            if (-not $found) { throw "sh is not on PATH and no sh.exe ships beside $($git.Source)" }
+            Write-Output "sh from the Git installation: $found"
+            Add-Content -Path $env:GITHUB_PATH -Value $found
+          }
+      - name: preflight (sh on the job PATH)
+        run: sh -c 'command -v sh'
       # Runs through the same os.Symlink the tests use, so the preflight cannot pass
       # while the suite's links fail for a reason a shell-level probe would miss.
       - name: preflight (symbolic link capability)
         run: go test ./internal/infra/worktreemut/... -run TestSymlinkCapability -v
-      # worktreefs is here because it owns the walk's path resolution, and a path is
-      # where this platform differs without any code branching on it: Windows keeps a
-      # canonical spelling of a name that a component-wise resolution does not
-      # reproduce. The Unix lanes cannot observe that, so a bug in it reached the
-      # packages below as a scan that silently omitted a followed file.
-      - name: go test (filesystem primitives, worktree walker, worktree mutator, checkpoint store, state resolution and comparison, documentation export, site generator)
-        run: go test ./internal/infra/fsx/... ./internal/infra/worktreefs/... ./internal/infra/worktreemut/... ./internal/infra/checkpointjson/... ./internal/app/changes/... ./internal/app/diff/... ./internal/app/state/... ./internal/app/stateprovider/... ./internal/app/docsexport/... ./site/...
-      # Only the portable stdin wiring is claimed here: null must reach the platform null
-      # device (EOF) and pipe must inherit the caller's input. The rest of the process
-      # package's tests are Unix-shaped and stay out of this inventory.
-      - name: go test (run child stdin wiring)
-        run: go test ./internal/infra/process/... -run TestRunnerStdin -v
+      - name: go mod download (whole module graph)
+        run: go mod download all
+      - name: go test (whole ordinary suite)
+        run: go test ./...
 
   # Runtime proof for the other shipped platform this repository never runs on. FreeBSD
   # compiles the same Unix implementations as darwin and linux, so what needs observing

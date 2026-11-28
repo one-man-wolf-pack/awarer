@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/app/scanner"
 	"awarer/internal/domain/blob"
 	"awarer/internal/domain/checkpoint"
@@ -154,7 +155,7 @@ type Result struct {
 }
 
 // Run executes the checkpoint use case.
-func (s *Service) Run(ctx context.Context, req Request) (Result, error) {
+func (s *Service) Run(ctx context.Context, req Request) (res Result, err error) {
 	layout, err := req.Project.Paths()
 	if err != nil {
 		return Result{}, err
@@ -163,13 +164,14 @@ func (s *Service) Run(ctx context.Context, req Request) (Result, error) {
 	// Hold a presence lock for the whole write window (scan, blob materialization,
 	// checkpoint publish) so a concurrent destructive gc retains the in-flight state
 	// rather than sweeping it. Presence locks never block each other, so two
-	// checkpoints still proceed in parallel.
+	// checkpoints still proceed in parallel. A failed release is reported with the
+	// published checkpoint, never in place of it.
 	if s.deps.Locks != nil {
-		release, err := s.deps.Locks.Acquire()
-		if err != nil {
-			return Result{}, err
+		release, lerr := s.deps.Locks.Acquire()
+		if lerr != nil {
+			return Result{}, lerr
 		}
-		defer func() { _ = release() }()
+		defer func() { err = lockrelease.Join(err, release()) }()
 	}
 
 	retention, err := NewRetention(req.Config.Checkpoint, s.deps.Patterns)

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -56,9 +57,13 @@ func (l probeLauncher) policy() string {
 	return validationPolicy("check") + `
 [[run.validation.identity_probes]]
 name = "tool"
-argv = ["sh", "` + l.script + `"]
+argv = ["sh", "` + l.scriptTOML() + `"]
 `
 }
+
+// scriptTOML is the probe script's path as the body of a TOML basic string: a
+// Windows path's backslashes would otherwise read as escape sequences.
+func (l probeLauncher) scriptTOML() string { return strings.ReplaceAll(l.script, `\`, `\\`) }
 
 func TestIdentityProbesKeyTheRunOnTheSelectedTool(t *testing.T) {
 	root := initProject(t)
@@ -376,7 +381,7 @@ func TestProbeGrantIsScopedToTheCanonicalProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, canon) || !strings.Contains(out, l.script) {
+	if !strings.Contains(out, canon) || !strings.Contains(out, strconv.Quote(l.script)) {
 		t.Errorf("allow did not show the canonical root and probe argv:\n%s", out)
 	}
 	for _, args := range [][]string{{"config", "effective"}, {"config", "validate"}, {"config", "probes", "allow"}} {
@@ -410,7 +415,7 @@ func TestProbeGrantIsScopedToTheCanonicalProjectRoot(t *testing.T) {
 	if code, stderr := runIn(root); code != 0 || l.callCount(t) != 5 {
 		t.Fatalf("a renamed probe lost approval: exit %d probes %d stderr %q", code, l.callCount(t), stderr)
 	}
-	write(t, root, "awa.toml", strings.Replace(l.policy(), `["sh", "`+l.script, `["sh", "-e", "`+l.script, 1))
+	write(t, root, "awa.toml", strings.Replace(l.policy(), `["sh", "`+l.scriptTOML(), `["sh", "-e", "`+l.scriptTOML(), 1))
 	if code, stderr := runIn(root); code != 0 || l.callCount(t) != 5 || !strings.Contains(stderr, "changed since they were approved") {
 		t.Fatalf("a changed probe argv kept approval: exit %d probes %d stderr %q", code, l.callCount(t), stderr)
 	}

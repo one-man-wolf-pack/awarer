@@ -243,7 +243,10 @@ func snapshotTree(t *testing.T, dir string) string {
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		// Lstat, not d.Info: on Windows the latter is the parent listing's copy of an
+		// entry's times, which NTFS settles lazily after the entry's own contents
+		// change, so two snapshots of an untouched tree could differ.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}

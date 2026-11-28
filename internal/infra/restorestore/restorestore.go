@@ -193,7 +193,11 @@ func (r *Repo) Publish(ctx context.Context, build restore.RecoveryBuild, manifes
 	if err != nil {
 		return restore.RecoveryObservation{}, err
 	}
-	defer func() { _ = stagingDir.Close() }()
+	defer func() {
+		if stagingDir != nil {
+			_ = stagingDir.Close()
+		}
+	}()
 
 	manifestRef, err := r.teeManifest(ctx, stagingRel, manifest, r.hasher)
 	if err != nil {
@@ -229,6 +233,15 @@ func (r *Repo) Publish(ctx context.Context, build restore.RecoveryBuild, manifes
 	}
 	if err := r.checkFail(failAfterMetaBeforePublish, &crashed); err != nil {
 		return restore.RecoveryObservation{}, err
+	}
+	// The staged directory's own handle has had its last use. Release it before the
+	// rename, which stays anchored by the held tmp and restores parents: Windows
+	// refuses to rename a directory while an ordinary handle on it is open. A close
+	// failure leaves the record unpublished for the deferred cleanup to remove.
+	closeErr := stagingDir.Close()
+	stagingDir = nil
+	if closeErr != nil {
+		return restore.RecoveryObservation{}, fmt.Errorf("restorestore: closing staged recovery observation %s: %w", build.ID.Short(), closeErr)
 	}
 
 	restoresDir, err := fsx.MkdirAllNoFollow(r.root, r.restoresRel, paths.DirPerm)

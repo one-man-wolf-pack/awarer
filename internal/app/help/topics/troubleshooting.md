@@ -228,6 +228,12 @@ rather than inferring from the exit code. A compare that is `incomparable` with
 there, or the state predates recorded path coverage. See
 [awa help integrations](integrations.md).
 
+## An older checkpoint looks empty or stale
+
+Taken through a symlinked root by an earlier release, it may hold an empty tree;
+on Windows a hard-linked name may keep an old hash. It stays readable. Take a
+fresh checkpoint: [awa help platform](platform.md).
+
 ## A generator or formatter rewrote files it should not have
 
 Put just those paths back from the checkpoint you were working against, previewing

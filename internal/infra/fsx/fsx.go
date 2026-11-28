@@ -34,6 +34,12 @@ var ErrNotDirectory = errors.New("fsx: not a directory")
 // metadata, before any open could wait for a FIFO peer or touch a device.
 var ErrNotRegular = errors.New("fsx: not a regular file")
 
+// ErrDeletePending reports that a removable read found its file in the last instant
+// of another process's removal, when Windows still holds the name but refuses every
+// new open. The file is going, not refusing access: a reader that treats a vanished
+// leaf as released treats this the same way. Only Windows reports it.
+var ErrDeletePending = errors.New("fsx: file is being deleted")
+
 // hasNonDirectoryAncestorUnder reports whether some ancestor of rel under root is
 // demonstrably a plain non-directory — the condition that makes rel unopenable no matter
 // what sits at its own name.
@@ -559,6 +565,35 @@ func ReplaceBytesNoFollow(root, relDir, name string, data []byte, perm os.FileMo
 // ReplaceBytesAt is ReplaceBytesNoFollow's replacing half, taking an already-open
 // directory: it atomically renames a complete temp over name and syncs dir.
 func ReplaceBytesAt(dir *os.File, name string, data []byte, perm os.FileMode) (err error) {
+	return replaceBytesAt(dir, name, data, perm, RenameAt)
+}
+
+// ReplaceReadBytesNoFollow is ReplaceBytesNoFollow for a small mutable file that
+// concurrent readers open through OpenRemovableNoFollowAt — the run store's key
+// pointer, and nothing else. A reader still holding the old file keeps reading its
+// old bytes; a fresh open finds the complete replacement, never a missing name or a
+// partial file.
+//
+// Unix rename already behaves that way. On Windows MoveFileEx refuses to replace a
+// file any reader holds open, however the reader shares it, so there the final
+// rename replaces with POSIX semantics instead; see renameReplacingReaders. A
+// filesystem without those semantics, or a refused access, is the rename's error —
+// nothing retries, deletes the target first or copies over it.
+func ReplaceReadBytesNoFollow(root, relDir, name string, data []byte, perm os.FileMode) error {
+	if err := checkLeafName(name); err != nil {
+		return err
+	}
+	dir, err := MkdirAllNoFollow(root, relDir, paths.DirPerm)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return replaceBytesAt(dir, name, data, perm, renameReplacingReaders)
+}
+
+// replaceBytesAt writes a complete temp beside name and installs it with rename.
+func replaceBytesAt(dir *os.File, name string, data []byte, perm os.FileMode,
+	rename func(dir *os.File, oldName string, newDir *os.File, newName string) error) (err error) {
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
@@ -576,7 +611,7 @@ func ReplaceBytesAt(dir *os.File, name string, data []byte, perm os.FileMode) (e
 	if err := writeTemp(tmp, data, perm); err != nil {
 		return err
 	}
-	if err := RenameAt(dir, tmpName, dir, name); err != nil {
+	if err := rename(dir, tmpName, dir, name); err != nil {
 		return err
 	}
 	committed = true

@@ -63,10 +63,17 @@ type ScanEntry struct {
 // interpret (doctor reports that through its layout check). now/staleAfter/hostname/
 // alive are injected so classification is testable without real time or processes.
 func ScanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hostname string, alive func(pid int) bool) ([]ScanEntry, error) {
-	return scanDir(root, locksDir, now, staleAfter, hostname, alive, nil)
+	return scanDir(root, locksDir, now, staleAfter, hostname, alive, scanHooks{})
 }
 
-func scanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hostname string, alive func(pid int) bool, listed func()) ([]ScanEntry, error) {
+// scanHooks lets a test act between the steps of one scan, where a concurrent writer
+// would: after the listing, and after one entry's bytes have been read.
+type scanHooks struct {
+	listed func()
+	read   func(name string)
+}
+
+func scanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hostname string, alive func(pid int) bool, hooks scanHooks) ([]ScanEntry, error) {
 	relDir, err := fsx.RelUnder(root, locksDir)
 	if err != nil {
 		return nil, err
@@ -81,8 +88,8 @@ func scanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hos
 	// Directory reads are not ordered; sort by name so callers (doctor findings, gc
 	// candidates) see a deterministic, stable listing.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	if listed != nil {
-		listed()
+	if hooks.listed != nil {
+		hooks.listed()
 	}
 	out := make([]ScanEntry, 0, len(entries))
 	for _, e := range entries {
@@ -95,15 +102,25 @@ func scanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hos
 		}
 		data, err := readLockFile(root, locksDir, e.Name())
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) && leafReleased(root, relDir, e.Name()) {
+			if errors.Is(err, fsx.ErrDeletePending) || errors.Is(err, os.ErrNotExist) && leafReleased(root, relDir, e.Name()) {
 				continue
 			}
 			se.Detail = "cannot read lock file: " + err.Error()
 			out = append(out, se)
 			continue
 		}
+		if hooks.read != nil {
+			hooks.read(e.Name())
+		}
 		rec, err := Parse(data)
 		if err != nil {
+			// A publisher's temporary file is read empty or partial while it is being
+			// written, and it is gone once the token it carried is linked into place. A
+			// leaf that is confirmed missing protects nothing, so it is not an unknown
+			// lock; one that is still there is, whatever its name.
+			if leafReleased(root, relDir, e.Name()) {
+				continue
+			}
 			se.Detail = "unrecognized lock record: " + err.Error()
 			out = append(out, se)
 			continue
@@ -122,7 +139,9 @@ func scanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hos
 
 // A writer releasing between the listing and the read is ordinary, and calling it
 // unknown protection makes a collector refuse the moment the writer it waited for
-// finishes. A not-exist that cannot be pinned on the leaf — the directory itself is
+// finishes. The same holds for a publisher's temporary file that is read before its
+// bytes arrive and removed once the token it carried is in place, and for a leaf the
+// read found delete-pending: its owner's removal is already completing. A not-exist that cannot be pinned on the leaf — the directory itself is
 // missing or unreachable — stays unknown, because the record may still be there unread.
 func leafReleased(root, relDir, name string) bool {
 	dir, err := fsx.OpenDirNoFollow(root, relDir)
@@ -135,13 +154,16 @@ func leafReleased(root, relDir, name string) bool {
 }
 
 // readLockFile reads one lock file no-follow, capped at maxLockFileSize so an
-// oversized file is rejected rather than parsed from a truncated prefix.
+// oversized file is rejected rather than parsed from a truncated prefix. The read
+// tolerates the token's removal: every token's owner unlinks it on release, and a
+// scanner holding it open must neither make that release fail nor read the owner's
+// in-progress removal as an unreadable lock.
 func readLockFile(root, locksDir, name string) ([]byte, error) {
 	rel, err := fsx.RelUnder(root, filepath.Join(locksDir, name))
 	if err != nil {
 		return nil, err
 	}
-	f, err := fsx.OpenNoFollowAt(root, rel)
+	f, err := fsx.OpenRemovableNoFollowAt(root, rel)
 	if err != nil {
 		return nil, err
 	}

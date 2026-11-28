@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"awarer/internal/app"
+	"awarer/internal/app/lockrelease"
 	apprestore "awarer/internal/app/restore"
 	"awarer/internal/app/scanner"
 	"awarer/internal/app/state"
@@ -96,7 +98,7 @@ func runRestore(w *output.Writer, inv invocation) error {
 		Apply:     ra.apply,
 	})
 	if err != nil {
-		return classifyRestoreError(err)
+		return classifyRestoreRelease(err, res)
 	}
 
 	td, err := timeDisplayFromFlag("", cfg)
@@ -233,6 +235,40 @@ func classifyRestoreError(err error) error {
 		return genericErrorf("%v\nthe worktree changed while it was being observed; rerun once it is quiet", err)
 	}
 	return classifyStateError(err)
+}
+
+// classifyRestoreRelease classifies a restore failure that may include a failed
+// lock release. A restore whose locks failed to release keeps what it did: a
+// committed or partial change and its recovery observation are reported with the
+// failure, and an outcome that was itself a failure keeps its own exit.
+func classifyRestoreRelease(err error, res apprestore.Result) error {
+	if released, primary := lockrelease.Split(err); primary == nil && len(released) > 0 && !res.Result.IsZero() {
+		if oerr := restoreOutcomeExit(res.Result); oerr != nil {
+			err = errors.Join(oerr, err)
+		}
+	}
+	return classifyWithRelease(err, restoreCompleted(res), func(err error) error {
+		var coded *codedError
+		if errors.As(err, &coded) {
+			return coded
+		}
+		return classifyRestoreError(err)
+	})
+}
+
+// restoreCompleted states what a restore that returned with a failure had already
+// changed, empty when it changed nothing: the operations applied and the recovery
+// observation that records the prior state. Nothing is rolled back.
+func restoreCompleted(res apprestore.Result) string {
+	r := res.Result
+	if r.IsZero() || r.Completed() == 0 {
+		return ""
+	}
+	msg := fmt.Sprintf("restore applied %d operation(s) to the worktree", r.Completed())
+	if res.RecoveryRef != "" {
+		msg += "; " + res.RecoveryRef + " records the prior state"
+	}
+	return msg
 }
 
 // restoreOutcomeExit turns a validated outcome into the process status. A preview

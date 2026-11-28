@@ -31,6 +31,20 @@ import (
 func (s *Service) repair(ctx context.Context, layout paths.Layout, rep *report) error {
 	awaDir := layout.AwaDir()
 	withdrawn := map[int]bool{}
+	// Withdrawn findings leave the report on every return, so a pass that stops early
+	// still reports exactly the repairs it completed.
+	defer func() {
+		if len(withdrawn) == 0 {
+			return
+		}
+		kept := rep.findings[:0]
+		for i, f := range rep.findings {
+			if !withdrawn[i] {
+				kept = append(kept, f)
+			}
+		}
+		rep.findings = kept
+	}()
 
 	// Capture the length first: repair-failed findings are appended below, and they
 	// must not themselves be considered repair candidates.
@@ -49,43 +63,48 @@ func (s *Service) repair(ctx context.Context, layout paths.Layout, rep *report) 
 			rep.add(repairFailed(f, kind, "cannot plan a safe repair: "+err.Error()))
 			continue
 		}
+		// stopped is an interruption that arrived after this repair's outcome was
+		// confirmed: the outcome is recorded first, then the pass stops with it.
+		var stopped error
 		if kind == doctor.RepairRemoveCheckpointRemnant {
-			rem, err := removeRemnant(ctx, layout, action)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
+			rem, err := s.removeRemnant(ctx, layout, action)
 			if err != nil {
+				// A removal the interruption reached has no known outcome: nothing is
+				// recorded for it.
+				if cerr := ctx.Err(); cerr != nil {
+					return cerr
+				}
 				rep.add(repairFailed(f, kind, "repair action failed: "+err.Error()))
 				continue
 			}
+			stopped = ctx.Err()
 			switch rem.State {
 			case checkpointjson.RemnantEligible:
 			case checkpointjson.RemnantAbsent, checkpointjson.RemnantHeaderPresent:
 				withdrawn[i] = true
+				if stopped != nil {
+					return stopped
+				}
 				continue
 			default:
 				rep.findings[i] = remnantFinding(rem)
+				if stopped != nil {
+					return stopped
+				}
 				continue
 			}
 		} else if err := s.execute(layout, action); err != nil {
 			rep.add(repairFailed(f, kind, "repair action failed: "+err.Error()))
 			continue
 		}
-		repaired, err := f.MarkRepaired()
-		if err != nil {
+		if repaired, err := f.MarkRepaired(); err != nil {
 			rep.add(repairFailed(f, kind, "could not record repair: "+err.Error()))
-			continue
+		} else {
+			rep.findings[i] = repaired
 		}
-		rep.findings[i] = repaired
-	}
-	if len(withdrawn) > 0 {
-		kept := rep.findings[:0]
-		for i, f := range rep.findings {
-			if !withdrawn[i] {
-				kept = append(kept, f)
-			}
+		if stopped != nil {
+			return stopped
 		}
-		rep.findings = kept
 	}
 	return nil
 }

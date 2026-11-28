@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"awarer/internal/app/checkpointcmd"
 	"awarer/internal/app/initcmd"
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/app/scanner"
 	"awarer/internal/domain/checkpoint"
 	"awarer/internal/domain/config"
@@ -276,7 +278,7 @@ func (e *env) execute(t *testing.T, now time.Time, git GitProvider, pl gcdom.GCP
 // deliberate test-only act — mislabeling a possibly-stale plan authoritative is
 // exactly the hazard the production invariant forbids. A dry-run or blocked plan
 // deletes nothing and takes no lease, matching Collect.
-func runPlanUnderLease(svc *Service, req Request, pl gcdom.GCPlan) (gcdom.GCResult, error) {
+func runPlanUnderLease(svc *Service, req Request, pl gcdom.GCPlan) (_ gcdom.GCResult, err error) {
 	if pl.DryRun() || pl.Blocked() {
 		return gcdom.NewResult(pl, nil, pl.Warnings()), nil
 	}
@@ -288,7 +290,7 @@ func runPlanUnderLease(svc *Service, req Request, pl gcdom.GCPlan) (gcdom.GCResu
 	if err != nil {
 		return gcdom.GCResult{}, err
 	}
-	defer release()
+	defer func() { err = lockrelease.Join(err, release()) }()
 	return svc.deleteAuthoritative(context.Background(), authoritativePlan{plan: pl}, r, layout)
 }
 
@@ -678,13 +680,9 @@ func TestFailedDeletionIsRecorded(t *testing.T) {
 	if d := candidatesOf(pl, gcdom.KindTemp, gcdom.ActionDelete); len(d) != 1 {
 		t.Fatalf("expected one stale temp delete, got %d", len(d))
 	}
-	// Make the unlink fail: a read-only temp dir means RemoveTreeAt cannot remove the
-	// child. The plan was already built (it only read the dir), so execution attempts
-	// the delete and records the failure.
-	if err := os.Chmod(layout.TmpDir(), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(layout.TmpDir(), 0o755) })
+	// Make the unlink fail. The plan was already built (it only read the dir), so
+	// execution attempts the delete and records the failure.
+	blockDeletion(t, layout.TmpDir(), stalePath)
 
 	res := e.execute(t, now, nil, pl)
 	if es := res.ExecSummary(); es.Failed != 1 || es.Deleted != 0 {
@@ -1166,4 +1164,24 @@ func TestCorruptRunStillBlocksSweep(t *testing.T) {
 	if s := candidatesOf(pl, gcdom.KindBlob, gcdom.ActionDelete); len(s) != 0 {
 		t.Fatalf("a corrupt run must suppress the blob sweep, got %d swept blobs", len(s))
 	}
+}
+
+// blockDeletion makes the removal of file from dir fail with a real platform
+// error. Unix refuses an unlink from a directory without write permission; Windows
+// ignores that mode bit on directories but refuses to delete a file another handle
+// holds open without delete sharing, which is exactly how os.Open opens it.
+func blockDeletion(t *testing.T, dir, file string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		f, err := os.Open(file) //nolint:gosec // test fixture path
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }

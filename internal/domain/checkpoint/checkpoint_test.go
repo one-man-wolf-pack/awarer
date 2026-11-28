@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -119,7 +120,7 @@ func TestCheckpointMetadataValidate(t *testing.T) {
 		return CheckpointBuild{
 			ID:                   mustID(t),
 			CreatedAt:            mustTime(),
-			Root:                 "/abs/root",
+			Root:                 nativeRoot(t),
 			CommandCwd:           ".",
 			AwaVersion:           "0.0.0-dev",
 			ScanConfigHash:       hashing.ConfigHashFromTree(treeHash(t)),
@@ -254,4 +255,16 @@ func treeHash(t *testing.T) hashing.TreeHash {
 		t.Fatalf("ParseTreeHash: %v", err)
 	}
 	return h
+}
+
+// nativeRoot is an absolute, cleaned root on the host platform. A POSIX literal such
+// as "/abs/root" is volume-less, so Windows' filepath.IsAbs rejects it and the
+// valid-build oracle would fail for the fixture rather than the rule.
+func nativeRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("abs", "root"))
+	if err != nil {
+		t.Fatalf("resolving a fixture root: %v", err)
+	}
+	return root
 }

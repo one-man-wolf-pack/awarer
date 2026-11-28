@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"awarer/internal/app/lockrelease"
 	"awarer/internal/app/scanner"
 	"awarer/internal/domain/config"
 	"awarer/internal/domain/hashing"
@@ -330,7 +331,7 @@ func executionFromEntry(entry runcache.RunEntry) Execution {
 // key, replays a cached result on a hit, or runs the command and atomically
 // publishes a complete entry on a miss. It returns the wrapped command's exit
 // code; an awa execution or storage failure is returned as an error.
-func (s *Service) Run(ctx context.Context, req Request) (Result, error) {
+func (s *Service) Run(ctx context.Context, req Request) (res Result, err error) {
 	if len(req.Argv) == 0 {
 		return Result{}, fmt.Errorf("run: empty command")
 	}
@@ -350,13 +351,14 @@ func (s *Service) Run(ctx context.Context, req Request) (Result, error) {
 	// cannot rebuild the index or sweep the in-flight entry mid-write, and so the two
 	// index writes bracketing the child cannot be interleaved with another writer's. A
 	// cache hit still scans — and so still writes the index — so it is serialized too;
-	// only work that touches no shared state ever runs unlocked.
+	// only work that touches no shared state ever runs unlocked. A failed release is
+	// reported with the run's result — its child outcome and stored record stand.
 	if s.deps.Locks != nil {
-		release, err := s.deps.Locks.Acquire()
-		if err != nil {
-			return Result{}, err
+		release, lerr := s.deps.Locks.Acquire()
+		if lerr != nil {
+			return Result{}, lerr
 		}
-		defer func() { _ = release() }()
+		defer func() { err = lockrelease.Join(err, release()) }()
 	}
 
 	kc, err := s.buildKeyContext(ctx, req, true, true)

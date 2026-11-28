@@ -252,6 +252,21 @@ func TestAbsenceProviderNeedsCoverageForOneSidedPaths(t *testing.T) {
 	}
 }
 
+// skipPOSIXRecordedPredecessorOnWindows skips a scenario that reads the predecessor
+// store's checkpoint headers as valid. That store was recorded on Unix, so each
+// header's root is a POSIX path, and a Windows reader validates a root under host
+// rules and classifies those headers as corrupt. Whether a store recorded on another
+// operating system must stay readable is an open support decision. Until it is made,
+// these scenarios are unqualified on Windows: the skip records that they did not run,
+// not that the platform passes or fails them. The published fixture stays as it was
+// recorded, and the scenarios keep running everywhere else.
+func skipPOSIXRecordedPredecessorOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("unqualified on Windows: the predecessor store was recorded on Unix, and whether a store from another OS stays readable is an open support decision")
+	}
+}
+
 // predecessorProject installs the schema-1 store a published release wrote (see
 // testdata/predecessor-v1) into a fresh project, beside the worktree it ended with.
 func predecessorProject(t *testing.T) string {
@@ -300,6 +315,7 @@ const (
 )
 
 func TestPredecessorStoreKeepsPositiveEvidenceAndBlocksOnlyAbsence(t *testing.T) {
+	skipPOSIXRecordedPredecessorOnWindows(t)
 	root := predecessorProject(t)
 
 	if code, stdout, stderr := awa(t, root, "log"); code != 0 || !strings.Contains(stdout, "predecessor baseline") {

@@ -187,13 +187,15 @@ is stored like any other config value.
 
 ## Keep `.awa/` private and untracked
 
-- awa creates `.awa/` and everything in it owner-private; do not widen it.
+- awa creates `.awa/` and everything in it owner-private; do not widen it. On
+  Windows privacy is whatever the directory's ACLs grant: awa neither sets nor
+  inspects them, and doctor reports `windows-acl-unassessed` rather than a result.
 - `.awa/.gitignore` keeps the directory out of git; awa restores it on
   checkpoint and run, and `awa doctor` reports if it is missing or ineffective.
   awa never edits your repository-root `.gitignore`.
 - `awa doctor` also flags secret-looking env allowlist names, a secret-looking
-  top-level file a checkpoint would store bytes for, overly broad permissions,
-  and nested or ancestor `.awa` markers. That file check covers a short list of
+  top-level file a checkpoint would store bytes for, overly broad Unix
+  permissions, and nested or ancestor `.awa` markers. That file check covers a short list of
   root-level names only; its silence says nothing about the rest of the project,
   older checkpoints, or captured run output.
 

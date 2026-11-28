@@ -92,7 +92,23 @@ func (w *Walker) Walk(ctx context.Context, layout paths.Layout, scope config.Sca
 		visit:     visit,
 		omit:      omit,
 	}
-	return filepath.WalkDir(root, st.base)
+	return filepath.WalkDir(walkStart(root), st.base)
+}
+
+// walkStart is the path the walk starts from: the root with a trailing separator.
+// The root is the trusted anchor, and symlinks on the path used to reach it are
+// accepted — including its own final component, as when the working directory was
+// entered through a symlinked alias of the project (Windows keeps that spelling as
+// the working directory; a Unix shell can report it through $PWD). filepath.WalkDir
+// lstats its start, so from a bare symlinked root it would visit the link alone and
+// silently omit every file; a trailing separator makes that one lstat resolve the
+// final component, while every entry below the root keeps the walk's no-follow
+// handling.
+func walkStart(root string) string {
+	if strings.HasSuffix(root, string(filepath.Separator)) {
+		return root
+	}
+	return root + string(filepath.Separator)
 }
 
 func waivedDirs(dirs []string) map[string]bool {
@@ -786,9 +802,9 @@ func (w *walk) classifyFile(rel, absPath string, d fs.DirEntry) (worktree.Node, 
 	if err != nil {
 		return worktree.Node{}, err
 	}
-	info, err := d.Info()
+	info, err := fileEntryInfo(rel, absPath, d)
 	if err != nil {
-		return worktree.Node{}, fmt.Errorf("stat %s: %w", absPath, err)
+		return worktree.Node{}, err
 	}
 	if !info.Mode().IsRegular() {
 		return worktree.Node{

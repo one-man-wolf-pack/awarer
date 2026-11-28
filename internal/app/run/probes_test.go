@@ -288,6 +288,7 @@ func TestCancellationAfterTheKeyStartsNoChild(t *testing.T) {
 		obs.inner = inner
 		return obs
 	}))
+	t.Cleanup(h.cleanup)
 	h.write(t, "main.src", "v1")
 	ctx, cancel := context.WithCancel(context.Background())
 	obs.cancel = cancel

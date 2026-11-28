@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"awarer/internal/app/scanner"
@@ -105,6 +106,9 @@ func TestScanWalkFailureReleasesFrontierSpill(t *testing.T) {
 }
 
 func TestScanFrontierKeepsInvalidUTF8NamesExactly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows names are UTF-16, so a non-UTF-8 name cannot exist there: os maps the invalid bytes to U+FFFD")
+	}
 	root := t.TempDir()
 	proj := scantest.InitProject(t, root)
 	names := []string{"bad\xff.log", "bad\xfe.log"}

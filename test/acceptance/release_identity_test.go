@@ -53,7 +53,7 @@ func TestTheVersionStampReachesAwaVersion(t *testing.T) {
 
 	// Its own build, not the package's shared awaBinary(): that one carries no linker flags, so
 	// asserting a version against it could only ever read the development default back.
-	bin := filepath.Join(t.TempDir(), "awa")
+	bin := filepath.Join(t.TempDir(), exeName("awa"))
 	build := exec.Command("go", "build", "-ldflags", stampAssignment+poison, "-o", bin, "../../cmd/awa")
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {

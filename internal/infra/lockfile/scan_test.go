@@ -126,7 +126,7 @@ func scanFixture(t *testing.T) (root, locksDir string, now time.Time) {
 
 func scanStates(t *testing.T, root, locksDir string, now time.Time, listed func()) map[string]EntryState {
 	t.Helper()
-	entries, err := scanDir(root, locksDir, now, DefaultStaleAfter, "this-host", func(int) bool { return false }, listed)
+	entries, err := scanDir(root, locksDir, now, DefaultStaleAfter, "this-host", func(int) bool { return false }, scanHooks{listed: listed})
 	if err != nil {
 		t.Fatalf("scanDir: %v", err)
 	}

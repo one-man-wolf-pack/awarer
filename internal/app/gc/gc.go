@@ -28,6 +28,7 @@ import (
 	"os"
 	"time"
 
+	"awarer/internal/app/lockrelease"
 	domconfig "awarer/internal/domain/config"
 	gcdom "awarer/internal/domain/gc"
 	"awarer/internal/domain/paths"
@@ -85,6 +86,9 @@ type Service struct {
 	processAlive func(pid int) bool
 	staleAfter   time.Duration
 	git          GitProvider
+	// releaseLease releases the collector lease. It is the lease's own Release; a
+	// test replaces it to witness how a release failure is reported.
+	releaseLease func(*lockfile.Lease) error
 }
 
 // New builds a Service, filling real-environment defaults for any zero-valued
@@ -97,6 +101,7 @@ func New(d Deps) *Service {
 		processAlive: d.ProcessAlive,
 		staleAfter:   d.StaleAfter,
 		git:          d.Git,
+		releaseLease: (*lockfile.Lease).Release,
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -192,7 +197,7 @@ func (s *Service) planWith(ctx context.Context, gcreq gcdom.GCRequest, req Reque
 // no deletion. A blocked plan (corruption or an active/unknown lock) removes
 // nothing. Individual deletion failures are recorded, not fatal, so a partial run
 // stays visible.
-func (s *Service) Collect(ctx context.Context, gcreq gcdom.GCRequest, req Request) (gcdom.GCResult, error) {
+func (s *Service) Collect(ctx context.Context, gcreq gcdom.GCRequest, req Request) (_ gcdom.GCResult, err error) {
 	if gcreq.DryRun() {
 		// A dry run deletes nothing, so it must not take the collector lease. It is
 		// exactly Plan with execution skipped; its output is advisory only.
@@ -211,7 +216,8 @@ func (s *Service) Collect(ctx context.Context, gcreq gcdom.GCRequest, req Reques
 	if err != nil {
 		return gcdom.GCResult{}, err
 	}
-	defer release()
+	// A failed release is reported with the result: what was deleted stays deleted.
+	defer func() { err = lockrelease.Join(err, release()) }()
 
 	// Plan under the held lease (see the method doc) and mint the authoritativePlan
 	// here, the only production site that does so, so deletion can consume nothing but
@@ -238,19 +244,20 @@ type authoritativePlan struct {
 // context makes a held lease return ErrLockTimeout on the first check, while a free
 // or stale lease is still acquired without waiting (a negative timeout cannot reach
 // here — config validation rejects it). The returned release closes the lease and
-// the timeout context together; the caller defers it. Keeping acquisition in one
+// the timeout context together and reports the lease's release failure; the caller
+// defers it and keeps that error. Keeping acquisition in one
 // place lets Collect and execute share identical lease semantics without hiding the
 // lock behind a broad mutex abstraction.
-func (s *Service) acquireCollector(ctx context.Context, req Request, layout paths.Layout) (func(), error) {
+func (s *Service) acquireCollector(ctx context.Context, req Request, layout paths.Layout) (func() error, error) {
 	lockCtx, cancel := context.WithTimeout(ctx, req.Config.Locks.Timeout.Duration())
 	lease, err := lockfile.AcquireExclusive(lockCtx, layout.Root(), layout.LocksDir(), gcLockName, lockfile.OpGC, s.owner())
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	return func() {
-		_ = lease.Release()
-		cancel()
+	return func() error {
+		defer cancel()
+		return s.releaseLease(lease)
 	}, nil
 }
 

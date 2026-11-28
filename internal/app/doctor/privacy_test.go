@@ -11,6 +11,7 @@ import (
 	"awarer/internal/domain/config"
 	dom "awarer/internal/domain/doctor"
 	"awarer/internal/domain/paths"
+	"awarer/internal/scantest"
 )
 
 // TestConfigFindingNamesSourceLayer proves a config privacy finding points at the
@@ -151,16 +152,10 @@ func TestNestedAndAncestorMarkerFindings(t *testing.T) {
 // with root discovery: a symlink named .awa above the root is not a real marker (awa
 // never treats it as a root), so it must not be flagged as an ancestor project.
 func TestSymlinkedAncestorMarkerIgnored(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink semantics differ on Windows")
-	}
 	e := newEnv(t)
 	target := t.TempDir()
-	link := filepath.Join(filepath.Dir(e.root), paths.Dir)
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Remove(link) })
+	scantest.Symlink(t, filepath.Dir(e.root), paths.Dir, target)
+	t.Cleanup(func() { _ = os.Remove(filepath.Join(filepath.Dir(e.root), paths.Dir)) })
 
 	res := e.run(t, noGit(), Request{})
 	if n := len(findingsByCode(res, dom.CodeAncestorProjectMarker)); n != 0 {
@@ -325,17 +320,13 @@ func TestFindNestedMarkerScansRootWithUnreadableParent(t *testing.T) {
 // path, a nested marker still discovered, and the marker reported under the root path
 // the caller chose rather than a resolved physical one.
 func TestFindNestedMarkerScansSymlinkReachedRoot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink semantics differ on Windows")
-	}
 	realRoot := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(realRoot, "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(t.TempDir(), "project")
-	if err := os.Symlink(realRoot, link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	parent := t.TempDir()
+	scantest.Symlink(t, parent, "project", realRoot)
+	link := filepath.Join(parent, "project")
 
 	if direct, viaLink := findNestedMarker(realRoot, nestedScanCap), findNestedMarker(link, nestedScanCap); direct != viaLink {
 		t.Errorf("scan through the symlink = %+v, want the direct scan's %+v", viaLink, direct)

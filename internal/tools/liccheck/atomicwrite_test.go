@@ -3,10 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestAtomicWriteNewFileGets0644(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows represents only the read-only attribute, so a 0644 permission cannot be observed there")
+	}
 	path := filepath.Join(t.TempDir(), "notice")
 	if err := atomicWrite(path, []byte("hello\n")); err != nil {
 		t.Fatal(err)
@@ -25,6 +29,9 @@ func TestAtomicWriteNewFileGets0644(t *testing.T) {
 }
 
 func TestAtomicWritePreservesExistingMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows represents only the read-only attribute, so a 0600 permission cannot be observed there")
+	}
 	path := filepath.Join(t.TempDir(), "notice")
 	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -54,11 +54,10 @@ func writeWatchedRoot(t *testing.T, root, content string) {
 // the project root and the stored run's id.
 func seedEffectNearMiss(t *testing.T) (root, runID string) {
 	t.Helper()
-	shAvailable(t)
 	root = initProject(t)
 	writeWatchedRoot(t, root, "built")
 
-	if code, _, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/sh", "-c", "true"); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t)...)...); code != 0 {
 		t.Fatalf("seed run exit = %d, stderr = %q", code, stderr)
 	}
 
@@ -108,7 +107,7 @@ func assertEffectDiagnosis(t *testing.T, surface string, d *effectDiagDoc) {
 	if record.Action != "record" {
 		t.Fatalf("%s: last action = %q, want record", surface, record.Action)
 	}
-	want := []string{"awa", "run", "--record", "--", "/bin/sh", "-c", "true"}
+	want := append([]string{"awa", "run", "--record", "--"}, child(t)...)
 	if strings.Join(record.Argv, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("%s: record argv = %v, want the candidate's own stored command %v", surface, record.Argv, want)
 	}
@@ -193,7 +192,7 @@ func TestEffectNearMissIsOneObjectAcrossSurfaces(t *testing.T) {
 	assertEffectDiagnosis(t, "run explain --from-run --json", stored[0].Effect)
 
 	command := explainCandidates(t, "run explain -- <cmd> --json",
-		"run", "explain", "--root", root, "--cwd", root, "--json", "--", "/bin/sh", "-c", "true")
+		append([]string{"run", "explain", "--root", root, "--cwd", root, "--json", "--"}, child(t)...)...)
 	if command[0].RunID != runID {
 		t.Fatalf("run explain -- <cmd>: nearest = %s, want the seeded run %s", command[0].RunID, runID)
 	}
@@ -210,7 +209,7 @@ func TestEffectNearMissIsOneObjectAcrossSurfaces(t *testing.T) {
 			} `json:"cache"`
 		} `json:"data"`
 	}
-	_, runOut, _ := run("run", "--root", root, "--cwd", root, "--json", "--", "/bin/sh", "-c", "true")
+	_, runOut, _ := run(append([]string{"run", "--root", root, "--cwd", root, "--json", "--"}, child(t)...)...)
 	if err := json.Unmarshal([]byte(runOut), &runEnv); err != nil {
 		t.Fatalf("invalid run JSON: %v\n%s", err, runOut)
 	}
@@ -293,13 +292,13 @@ func TestHumanNearMissSurfacesShareTheEffectVocabulary(t *testing.T) {
 
 	// Command mode builds its candidate through a different application path, so it is
 	// probed separately rather than assumed to follow the stored mode.
-	_, commandOut, _ := run("run", "explain", "--root", root, "--cwd", root, "--", "/bin/sh", "-c", "true")
+	_, commandOut, _ := run(append([]string{"run", "explain", "--root", root, "--cwd", root, "--"}, child(t)...)...)
 	if !strings.Contains(commandOut, want) {
 		t.Errorf("run explain -- <cmd> does not name the shared effect detail:\n%s", commandOut)
 	}
 
 	// The inline footer is awa diagnostics, so it lands on stderr.
-	_, _, runErr := run("run", "--root", root, "--cwd", root, "--", "/bin/sh", "-c", "true")
+	_, _, runErr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t)...)...)
 	if !strings.Contains(runErr, want) {
 		t.Errorf("the inline run footer does not name the shared effect detail:\n%s", runErr)
 	}
@@ -312,13 +311,12 @@ func TestHumanNearMissSurfacesShareTheEffectVocabulary(t *testing.T) {
 // a reusable entry. It returns the project root.
 func seedRootlessHistoricalNearMisses(t *testing.T) string {
 	t.Helper()
-	shAvailable(t)
 	root := initProject(t)
 	writeWatchedRoot(t, root, "built")
 
 	for _, marker := range []string{"first", "second"} {
-		code, _, stderr := run("run", "--root", root, "--cwd", root, "--display", "none",
-			"--", "/bin/sh", "-c", "echo "+marker+" >> target/app")
+		code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "none", "--"},
+			child(t, "append", "target/app", marker)...)...)
 		if code != 0 {
 			t.Fatalf("seed run %s exit = %d, stderr = %q", marker, code, stderr)
 		}
@@ -352,7 +350,7 @@ func TestRootlessHistoricalCandidatesPrintNoEffectProse(t *testing.T) {
 	if strings.Contains(statusOut, "  effect:") {
 		t.Errorf("status paraphrased a rootless reason as prose:\n%s", statusOut)
 	}
-	_, _, runErr := run("run", "--root", root, "--cwd", root, "--display", "none", "--", "/bin/sh", "-c", "true")
+	_, _, runErr := run(append([]string{"run", "--root", root, "--cwd", root, "--display", "none", "--"}, child(t)...)...)
 	if !strings.Contains(runErr, "nearest previous:") {
 		t.Fatalf("the inline footer showed no nearest candidate:\n%s", runErr)
 	}
@@ -397,12 +395,11 @@ func TestRootlessHistoricalCandidatesPrintNoEffectProse(t *testing.T) {
 // projection: an input-tree-differs near miss omits the optional object in JSON and
 // prints no detail line in human status, so the field's presence is itself a signal.
 func TestNonEffectNearMissHasNoEffectFieldAnywhere(t *testing.T) {
-	shAvailable(t)
 	root := initProject(t)
 	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := run("run", "--root", root, "--cwd", root, "--", "/bin/sh", "-c", "true"); code != 0 {
+	if code, _, stderr := run(append([]string{"run", "--root", root, "--cwd", root, "--"}, child(t)...)...); code != 0 {
 		t.Fatalf("seed run exit = %d, stderr = %q", code, stderr)
 	}
 	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("v2"), 0o644); err != nil {

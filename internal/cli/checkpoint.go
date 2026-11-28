@@ -134,21 +134,13 @@ func runCheckpoint(w *output.Writer, inv invocation) error {
 		Message:    message,
 	})
 	if err != nil {
-		// A collector that outlasts the lock timeout is exit 6; an unknown conflicting
-		// lock is generic. On-disk state corruption — a corrupt stored blob or a
-		// corrupt checkpoint record — is exit 5 (needs repair). A hash mismatch (the
-		// worktree changed under the scan) and any other failure are ordinary generic
-		// errors: the store is intact, the live tree moved.
-		if c := interruptError(err); c != nil {
-			return c
+		// A checkpoint published before its lock failed to release is still published:
+		// its id is reported with the failure, and no JSON document claims success.
+		completed := ""
+		if !res.Header.ID.IsZero() {
+			completed = "checkpoint " + res.Header.ID.String() + " was published"
 		}
-		if coded := lockErrorCode(err); coded != nil {
-			return coded
-		}
-		if errors.Is(err, blob.ErrCorruptBlob) || errors.Is(err, checkpoint.ErrCorruptStore) {
-			return stateActionErrorf("%v", err)
-		}
-		return genericErrorf("%v", err)
+		return classifyWithRelease(err, completed, classifyCheckpointError)
 	}
 
 	if res.GitWarning != "" {
@@ -268,4 +260,23 @@ func worktreeState(clean bool) string {
 		return "clean"
 	}
 	return "dirty"
+}
+
+// classifyCheckpointError maps a checkpoint failure to its exit. A collector that
+// outlasts the lock timeout is exit 6; an unknown conflicting lock is generic.
+// On-disk state corruption — a corrupt stored blob or a corrupt checkpoint record —
+// is exit 5 (needs repair). A hash mismatch (the worktree changed under the scan) and
+// any other failure are ordinary generic errors: the store is intact, the live tree
+// moved.
+func classifyCheckpointError(err error) error {
+	if c := interruptError(err); c != nil {
+		return c
+	}
+	if coded := lockErrorCode(err); coded != nil {
+		return coded
+	}
+	if errors.Is(err, blob.ErrCorruptBlob) || errors.Is(err, checkpoint.ErrCorruptStore) {
+		return stateActionErrorf("%v", err)
+	}
+	return genericErrorf("%v", err)
 }

@@ -714,3 +714,18 @@ func TestEveryStoreCapacityTokenIsDocumented(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryPermissionCheckTokenIsDocumented holds doctor's permission-check method
+// tokens to the same standard: a script branching on permission_check finds every
+// value named on the doctor page.
+func TestEveryPermissionCheckTokenIsDocumented(t *testing.T) {
+	body, ok := authoredTopicBodies(t)["doctor"]
+	if !ok {
+		t.Fatal("the doctor topic is not in the help catalog")
+	}
+	for _, p := range doctor.PermissionChecks() {
+		if !strings.Contains(body, string(p)) {
+			t.Errorf("permission check token %q is not documented in doctor.md", p)
+		}
+	}
+}

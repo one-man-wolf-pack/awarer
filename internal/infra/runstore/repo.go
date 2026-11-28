@@ -618,7 +618,7 @@ func (r *Repo) OpenStderr(id runcache.RunID) (io.ReadCloser, error) {
 // error path — on success the caller owns and closes it.
 func (r *Repo) openVerified(id runcache.RunID, c runcache.OutputCapture) (io.ReadCloser, error) {
 	rel := r.entryDirRel(id) + "/" + c.File
-	f, err := fsx.OpenNoFollowAt(r.root, rel)
+	f, err := fsx.OpenRemovableNoFollowAt(r.root, rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w: run %s payload %s is missing", runcache.ErrCorruptStore, id.Short(), c.File)
@@ -1105,8 +1105,11 @@ func (r *Repo) readFileWithin(rel string, maxBytes int64) ([]byte, error) {
 
 // openRegular opens a store-owned file without following a symlink at any
 // component and refuses a non-regular node. A missing file keeps os.ErrNotExist.
+// The open tolerates removal of the file it reads, because concurrent invocations
+// read what another one deletes: a failed commit rolls back, and run rm or gc
+// removes, an entry another invocation may be reading at that moment.
 func (r *Repo) openRegular(rel string) (*os.File, os.FileInfo, error) {
-	f, err := fsx.OpenNoFollowAt(r.root, rel)
+	f, err := fsx.OpenRemovableNoFollowAt(r.root, rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, err

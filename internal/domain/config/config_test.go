@@ -1,6 +1,7 @@
 package config
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -112,6 +113,16 @@ func TestScanScopeValidate(t *testing.T) {
 		{"escaping include", ScanScope{Include: []string{"../oops"}}},
 		{"absolute include", ScanScope{Include: []string{"/etc"}}},
 		{"empty exclude element", ScanScope{Include: []string{"."}, Exclude: []string{""}}},
+	}
+	if runtime.GOOS == "windows" {
+		// Rooted and volume spellings that a host filepath.IsAbs does not call
+		// absolute on Windows still never name a project-relative path.
+		for _, inc := range []string{`\etc`, `C:etc`, `C:\etc`, `//host/share`} {
+			bad = append(bad, struct {
+				name  string
+				scope ScanScope
+			}{"windows rooted include " + inc, ScanScope{Include: []string{inc}}})
+		}
 	}
 	for _, b := range bad {
 		t.Run(b.name, func(t *testing.T) {
@@ -335,5 +346,48 @@ func TestScanScopeAttributesConfiguredExcludes(t *testing.T) {
 	}
 	if bare := (ScanScope{Exclude: []string{"x"}}).ExcludeRules(); bare[0].Origin.String() != "exclude[0]" {
 		t.Errorf("unattributed scope origin = %q", bare[0].Origin)
+	}
+}
+
+// TestRootedScopeOperandsFollowTheHostGrammar pins which include/default_scope
+// spellings are rooted on each platform. "/x" is rooted everywhere; on Windows the
+// root-relative "\x" and the drive-relative "C:x" are rooted too, since no project-
+// relative path can match them. On Unix those same spellings are ordinary filename
+// bytes — a backslash or a colon is legal in a name — so they stay valid operands.
+// Exclude lists are ignore patterns with their own grammar, where a leading slash
+// anchors a pattern at the root; this rule does not reach them.
+func TestRootedScopeOperandsFollowTheHostGrammar(t *testing.T) {
+	validate := func(field, operand string) error {
+		c := Defaults()
+		switch field {
+		case "scope.include":
+			c.Scope.Include = []string{operand}
+		case "run.default_scope":
+			c.Run.DefaultScope = []string{operand}
+		case "scope.extra_excludes":
+			c.Scope.ExtraExcludes = []string{operand}
+		}
+		return c.Validate()
+	}
+	hostRooted := []string{`\etc`, `C:etc`, `C:\etc`}
+	for _, field := range []string{"scope.include", "run.default_scope"} {
+		if err := validate(field, "/etc"); err == nil || !strings.Contains(err.Error(), "must be relative to the project root") {
+			t.Errorf("%s %q: err = %v, want a rooted-operand rejection", field, "/etc", err)
+		}
+		for _, operand := range hostRooted {
+			err := validate(field, operand)
+			if runtime.GOOS == "windows" {
+				if err == nil || !strings.Contains(err.Error(), "must be relative to the project root") {
+					t.Errorf("%s %q on Windows: err = %v, want a rooted-operand rejection", field, operand, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s %q on Unix: err = %v, want a valid project-relative name", field, operand, err)
+			}
+		}
+	}
+	if err := validate("scope.extra_excludes", "/build"); err != nil {
+		t.Errorf("a root-anchored exclude pattern: err = %v, want the ignore grammar left as it is", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -249,6 +250,9 @@ func TestDiffJSONSchema(t *testing.T) {
 }
 
 func TestChangesModeOnlyChangeIsStructural(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable bit, so chmod cannot produce a mode-only change there")
+	}
 	root := checkpointProject(t)
 	// chmod without touching content: a metadata-only change. It must be carried
 	// structurally on its change element — a normal modify with the mode fields and

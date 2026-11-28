@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"awarer/internal/domain/paths"
@@ -170,6 +171,9 @@ func TestConfigExists(t *testing.T) {
 }
 
 func TestConfigExistsSurfacesStatError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows grants directory access regardless of POSIX mode bits, so chmod 000 cannot make a directory unreadable there")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permission checks")
 	}
