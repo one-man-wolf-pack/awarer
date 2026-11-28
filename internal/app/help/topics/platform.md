@@ -107,6 +107,13 @@ developed on.
   root; it always works through the project it is run in. Being readable does not
   mean a record can be reused or restored on another operating system, and moving
   a store between operating systems is not a supported workflow.
+- on Windows, project operations through the device namespace (`\\.\C:\project`)
+  are not supported. `awa init` can succeed through that spelling, but that does
+  not mean later commands work; a checkpoint, for example, fails reading its lock.
+  Use the ordinary spelling of the same directory (`C:\project`). The existing
+  `.awa/` stays as it is: nothing needs deleting or re-initializing. This limit
+  is about the `\\.\` prefix only; UNC (`\\host\share\...`) and long-path
+  (`\\?\C:\...`) spellings are separate forms it does not describe.
 - `.awa/` is assumed to be local, private state on the same filesystem as the
   project.
 
