@@ -195,6 +195,40 @@ func TestLibraryStillNeedsTheLexicalAdapter(t *testing.T) {
 	if m := raw("a\r"); !m.MatchPath("a", false) || m.MatchPath("a\r", false) {
 		t.Error("the library now keeps a terminal CR: the CR adaptation may be removable")
 	}
+	if m := raw("\ufeffa"); !m.MatchPath("a", false) || m.MatchPath("\ufeffa", false) {
+		t.Error("the library now keeps a leading U+FEFF: the byte order mark escape may be removable")
+	}
+}
+
+// A rule beginning with U+FEFF keeps it as a literal first character wherever the
+// rule comes from: the library skips it only because each rule reaches it as the
+// start of its own input.
+func TestLeadingByteOrderMarkStaysLiteral(t *testing.T) {
+	const bom = "\ufeff"
+	check := func(t *testing.T, e *ignoreEngine, selected, control []string) {
+		t.Helper()
+		for _, p := range selected {
+			if !e.mustIgnore(p, false) {
+				t.Errorf("ignores(%q) = false, want true", p)
+			}
+		}
+		for _, p := range control {
+			if e.mustIgnore(p, false) {
+				t.Errorf("ignores(%q) = true, want false", p)
+			}
+		}
+	}
+	t.Run("file", func(t *testing.T) {
+		e := engineOver(t, nil, rootSource(bom+"first\n"+bom+"*.log\n"+"keep\n"+bom+"!keep"), nil)
+		check(t, e, []string{bom + "first", bom + "a.log", "keep"}, []string{"first", "a.log"})
+	})
+	t.Run("configured", func(t *testing.T) {
+		e, err := newIgnoreEngine(pattern.KeyRules("scope.extra_excludes", []string{"keep", bom + "!keep", bom + "x"}), false, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, e, []string{"keep", bom + "x"}, []string{"x"})
+	})
 }
 
 func TestConfiguredElementsKeepLiteralCR(t *testing.T) {

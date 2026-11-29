@@ -45,13 +45,22 @@ func vetRule(r pattern.Rule) (rule compilerRule, diag *pattern.Diagnostic, ok bo
 	if text == "" {
 		return compilerRule{}, nil, false, nil
 	}
-	// The library (github.com/git-pkgs/gitignore v1.3.0) frames its input as file
+	// The library (github.com/git-pkgs/gitignore v1.4.0) frames its input as file
 	// lines and drops a final CR before trimming spaces, so a pattern ending in a
 	// literal CR would match the name without it. One unescaped space after that CR
 	// is removed by the library's own space trim and leaves the CR in the pattern.
 	// Remove when AddPatterns accepts a single pattern without line framing.
 	if strings.HasSuffix(text, "\r") {
 		text += " "
+	}
+	// The same file framing skips a UTF-8 byte order mark at the start of its input.
+	// Every rule reaches the library as its own input, so a rule beginning with
+	// U+FEFF would lose it: `\ufeff!x` would become the exception `!x`. An escaped
+	// U+FEFF is the same literal character to the library, and it no longer opens
+	// the input. Remove when AddPatterns accepts a single pattern without line
+	// framing.
+	if strings.HasPrefix(text, "\ufeff") {
+		text = `\` + text
 	}
 	probe := gi.New("")
 	probe.AddPatterns([]byte(text), r.Base)
@@ -85,7 +94,7 @@ func vetRules(rules []pattern.Rule) ([]compilerRule, []pattern.Diagnostic, error
 // gitTrim removes trailing unescaped spaces the way Git does and reports a final
 // unpaired backslash, which Git never matches.
 //
-// The library (github.com/git-pkgs/gitignore v1.3.0) gets both wrong: it keeps the
+// The library (github.com/git-pkgs/gitignore v1.4.0) gets both wrong: it keeps the
 // space of `a\\ `, whose backslashes are a pair, and it compiles a terminal escape
 // into a pattern matching a literal backslash name. Normalizing here keeps both out
 // of its input. Remove when the library trims by escape pairs and rejects a

@@ -39,7 +39,7 @@ SOFTWARE.
 
 ================================================================================
 Component: github.com/git-pkgs/gitignore
-Version:   v1.3.0
+Version:   v1.4.0
 License:   MIT
 --------------------------------------------------------------------------------
 LICENSE (LICENSE):
@@ -105,7 +105,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 Component: github.com/klauspost/cpuid/v2
-Version:   v2.4.0
+Version:   v2.4.2
 License:   MIT
 --------------------------------------------------------------------------------
 LICENSE (LICENSE):
@@ -384,7 +384,7 @@ express Statement of Purpose.
 
 ================================================================================
 Component: golang.org/x/sys
-Version:   v0.49.0
+Version:   v0.50.0
 License:   BSD-3-Clause
 --------------------------------------------------------------------------------
 LICENSE (LICENSE):
@@ -446,7 +446,7 @@ shall terminate as of the date such litigation is filed.
 
 ================================================================================
 Component: modernc.org/libc
-Version:   v1.79.0
+Version:   v1.80.1
 License:   BSD-3-Clause AND MIT
 --------------------------------------------------------------------------------
 LICENSE (LICENSE):
@@ -922,7 +922,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 Component: modernc.org/sqlite
-Version:   v1.61.1
+Version:   v1.63.0
 License:   BSD-3-Clause AND LicenseRef-SQLite-Public-Domain
 --------------------------------------------------------------------------------
 LICENSE (LICENSE):
