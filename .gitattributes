@@ -1,0 +1,10 @@
+# Canonical checkout bytes, independent of core.autocrlf. Embedded help, the reviewed
+# licence digests, workflow guards and golden files compare exact bytes, so every text
+# file checks out with LF on every platform.
+* text=auto eol=lf
+
+*.png binary
+
+# Retained-evidence fixtures are content-addressed records of a published predecessor:
+# their bytes are their identity, so no conversion applies to them at all.
+test/acceptance/testdata/predecessor-v1/** -text
