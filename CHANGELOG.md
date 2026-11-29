@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.8.0](https://github.com/one-man-wolf-pack/awarer/compare/v0.7.0...v0.8.0) (2026-11-29)
+
+
+### Features
+
+* **cli:** add root awa --skill for the agent guide ([6b16ae6](https://github.com/one-man-wolf-pack/awarer/commit/6b16ae659bbb215f1b200b76a7b3c7bedea2c088))
+
+
+### Bug Fixes
+
+* **checkpoint:** read a recorded root as producer provenance ([7e9cd81](https://github.com/one-man-wolf-pack/awarer/commit/7e9cd81df864f46e924caa1fd1f737f49b8bce24))
+* **index:** address Windows drive paths in SQLite file URIs ([3d48c71](https://github.com/one-man-wolf-pack/awarer/commit/3d48c715eac59920c55b3ddd4c9ef1c93b87b2fe))
+* **run:** release the staged entry handle before publishing on Windows ([87d1ced](https://github.com/one-man-wolf-pack/awarer/commit/87d1ced8c2c7e55d0ee38374582354f6bd22509d))
+* **windows:** check out every text file with LF ([8ca5fa2](https://github.com/one-man-wolf-pack/awarer/commit/8ca5fa2f1404be6b5ae79e72af4b975dc11eb440))
+* **windows:** qualify ordinary functionality on Windows ([41df83c](https://github.com/one-man-wolf-pack/awarer/commit/41df83c4221a1094ff79389562d9cd8d1f166f8a))
+
+
+### Documentation
+
+* **agents:** add situational guidance before and after capture ([8c9ea72](https://github.com/one-man-wolf-pack/awarer/commit/8c9ea72dfdcdfd1e43e5e5d04f15a61a38e1a962))
+* **agents:** default awa checks to cache mode ([abbf68b](https://github.com/one-man-wolf-pack/awarer/commit/abbf68be51a959859ef9ec00110906338c528059))
+* **platform:** disclose the unsupported Windows device-namespace root ([a3f7693](https://github.com/one-man-wolf-pack/awarer/commit/a3f76937262c83308e1b6a4951140e7ca963b9d5))
+
+
+### Build System
+
+* **deps:** move to go1.27.4 and refresh Go modules ([2ed4bb0](https://github.com/one-man-wolf-pack/awarer/commit/2ed4bb0797104643598e5dc0a61e587e4f62d5c9))
+
+
+### Continuous Integration
+
+* refresh pinned actions and tool versions ([5ea30c0](https://github.com/one-man-wolf-pack/awarer/commit/5ea30c0101fa548a858947b9ab239bff277796bf))
+
 ## [0.7.0](https://github.com/one-man-wolf-pack/awarer/compare/v0.6.0...v0.7.0) (2026-11-10)
 
 
