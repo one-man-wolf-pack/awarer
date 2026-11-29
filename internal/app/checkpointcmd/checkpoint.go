@@ -371,6 +371,11 @@ func (m *manifestSource) contentSource(e worktree.Entry) (func() (io.ReadCloser,
 // entries are transformed (and their blobs written) as they are pulled. A
 // materialization failure becomes the cursor's sticky terminal error, aborting the
 // write.
+//
+// Each step first observes the operation's cancellation, so an interrupt stops the
+// stream at the next record whatever that record needs — a fresh blob, a reused one, or
+// no bytes at all under hash-only retention — and the stream ends in that error rather
+// than a clean end a reader would accept as the whole manifest.
 type materializingCursor struct {
 	src   *manifestSource
 	ctx   context.Context
@@ -382,6 +387,11 @@ type materializingCursor struct {
 
 func (c *materializingCursor) Next() bool {
 	if c.done {
+		return false
+	}
+	if err := c.ctx.Err(); err != nil {
+		c.err = fmt.Errorf("checkpoint interrupted while materializing its manifest: %w", err)
+		c.done = true
 		return false
 	}
 	if !c.inner.Next() {

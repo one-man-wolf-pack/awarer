@@ -45,7 +45,7 @@ func buildCheckpointService(ctx context.Context, layout paths.Layout, cfg domain
 		Scanner:     scanner.New(worktreefs.NewReporting(warn), hasher, idx),
 		Index:       idx,
 		Hasher:      hasher,
-		Blobs:       blobstore.New(layout, hasher),
+		Blobs:       checkpointBlobStore(blobstore.New(layout, hasher)),
 		Checkpoints: checkpointjson.NewRepo(layout),
 		Git:         gitmeta.New(layout.Root()),
 		Content:     worktreefs.NewContentReader(layout.Root()),
@@ -57,6 +57,10 @@ func buildCheckpointService(ctx context.Context, layout paths.Layout, cfg domain
 	})
 	return svc, func() { _ = idx.Close() }, nil
 }
+
+// checkpointBlobStore lets a test observe the checkpoint's blob materialization; production
+// uses the store unchanged.
+var checkpointBlobStore = func(s blob.Store) blob.Store { return s }
 
 // runCheckpoint handles "awa checkpoint". It checkpoints the whole configured
 // scope; it takes no path arguments, because scope is configuration, not a

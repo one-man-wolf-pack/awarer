@@ -11,6 +11,7 @@ import (
 
 	"awarer/internal/domain/checkpoint"
 	"awarer/internal/domain/paths"
+	"awarer/internal/domain/worktree"
 )
 
 // TestPutManifestCrashAfterManifestBeforeHeaderInvisible proves an interruption
@@ -100,5 +101,93 @@ func assertNotListed(t *testing.T, repo *Repo, id checkpoint.CheckpointID) {
 		if got == id {
 			t.Fatalf("id %s should not be listed", id)
 		}
+	}
+}
+
+// cancelAtEndManifest and cancelAtEndFrontier wrap a stream so the operation is
+// cancelled the moment the stream reports its clean end: every record has been written
+// and only the remaining payload and the header stand between it and publication.
+type cancelAtEndManifest struct {
+	worktree.ManifestStream
+	cancel context.CancelFunc
+}
+
+func (s cancelAtEndManifest) Open(ctx context.Context) (worktree.ManifestCursor, error) {
+	cur, err := s.ManifestStream.Open(ctx)
+	return cancelAtEndManifestCursor{cur, s.cancel}, err
+}
+
+type cancelAtEndManifestCursor struct {
+	worktree.ManifestCursor
+	cancel context.CancelFunc
+}
+
+func (c cancelAtEndManifestCursor) Next() bool {
+	if c.ManifestCursor.Next() {
+		return true
+	}
+	c.cancel()
+	return false
+}
+
+type cancelAtEndFrontier struct {
+	worktree.FrontierStream
+	cancel context.CancelFunc
+}
+
+func (s cancelAtEndFrontier) Open(ctx context.Context) (worktree.FrontierCursor, error) {
+	cur, err := s.FrontierStream.Open(ctx)
+	return cancelAtEndFrontierCursor{cur, s.cancel}, err
+}
+
+type cancelAtEndFrontierCursor struct {
+	worktree.FrontierCursor
+	cancel context.CancelFunc
+}
+
+func (c cancelAtEndFrontierCursor) Next() bool {
+	if c.FrontierCursor.Next() {
+		return true
+	}
+	c.cancel()
+	return false
+}
+
+// TestPutManifestInterruptedBeforeTheHeaderPublishesNoHeader cancels at the end of the
+// last manifest record and at the end of the frontier. Both payloads complete cleanly,
+// so only the check at the commit point can stop it: no header is published, the
+// cancellation is returned as such rather than as store corruption, and the payloads are
+// the same invisible remnant any failed write leaves.
+func TestPutManifestInterruptedBeforeTheHeaderPublishesNoHeader(t *testing.T) {
+	for _, stage := range []string{"manifest end", "frontier end"} {
+		t.Run(stage, func(t *testing.T) {
+			layout := paths.New(t.TempDir())
+			repo := NewRepo(layout)
+			s := buildCheckpoint(t, idFrom(t, 0x6b), time.Unix(1, 0).UTC(), false)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			manifest := s.stream()
+			frontier := scantest.FrontierStream()
+			if stage == "manifest end" {
+				manifest = cancelAtEndManifest{manifest, cancel}
+			} else {
+				frontier = cancelAtEndFrontier{frontier, cancel}
+			}
+
+			_, err := repo.PutManifest(ctx, s.build, manifest, frontier)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, checkpoint.ErrCorruptStore) {
+				t.Fatalf("err = %v, want context.Canceled and no corruption", err)
+			}
+			dir := filepath.Join(layout.CheckpointsDir(), s.id().String())
+			if _, err := os.Lstat(filepath.Join(dir, headerName)); !os.IsNotExist(err) {
+				t.Fatalf("header published after the interrupt (lstat: %v)", err)
+			}
+			for _, name := range []string{manifestName, frontierName} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+					t.Fatalf("the completed %s is missing, so the witness never reached the commit point: %v", name, err)
+				}
+			}
+			assertNotListed(t, NewRepo(layout), s.id())
+		})
 	}
 }

@@ -62,15 +62,19 @@ and two commands read the table more precisely than the one-line meanings above:
 
 ## Interruption
 
-Ctrl+C cancels the in-flight operation through one root context: the worktree
-scan, git subprocesses, GC sweep, streamed JSON, and any `awa run` child all
-stop. No reusable cache hit, checkpoint, cache pointer, or GC deletion is
-published from incomplete work. Non-`awa run` commands exit 130; `awa run`
-instead passes through its killed child's signal-derived code (e.g. 137) and
-records the interrupted run only as a non-reusable post-scan-failed history
-entry that can never replay.
+Ctrl+C cancels the in-flight operation through one root context: a lock wait,
+the worktree scan, checkpoint blob storage, git subprocesses, GC sweep, streamed
+JSON, and any `awa run` child all stop. No reusable cache hit, checkpoint, cache
+pointer, or GC deletion is published from incomplete work. Non-`awa run`
+commands exit 130, including one stopped while it waits for a lock: 6 is only
+the configured `[locks].timeout` running out. `awa run` instead passes through
+its killed child's signal-derived code (e.g. 137) and records the interrupted
+run only as a non-reusable post-scan-failed history entry that can never replay.
 
-Nothing awa owns needs cleaning up afterwards. What a command wrote into paths YOU
+Nothing awa owns needs cleaning up by hand afterwards. An interrupted `awa checkpoint`
+may leave blobs no checkpoint references, which `awa gc` reclaims, and an
+`incomplete-checkpoint-publication` finding that `awa doctor` reports (exit 5)
+until `awa doctor --repair` removes it. What a command wrote into paths YOU
 named is a separate question, and re-running answers it for all but one of them: an
 interrupted `awa restore` leaves the worktree part-way and re-plans from what is
 there now. `awa docs export` is the exception, because its rule is that the

@@ -231,6 +231,14 @@ func (r *Repo) PutManifest(ctx context.Context, build checkpoint.CheckpointBuild
 		return checkpoint.CheckpointHeader{}, err
 	}
 
+	// The last cooperative boundary before the commit point: a cancellation observed
+	// here, even after both payloads completed, publishes no header, so the payloads stay
+	// the same invisible remnant a failed write leaves. One that arrives after this check
+	// does not undo a header that was then published.
+	if err := ctx.Err(); err != nil {
+		return checkpoint.CheckpointHeader{}, fmt.Errorf("checkpoint %s: interrupted before publication: %w", build.ID, err)
+	}
+
 	red := reducer.Finish()
 	header := build.Header(red.Hash, checkpoint.StatsFromReduced(red.Stats), red.Count)
 	header.Frontier = &digest
