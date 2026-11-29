@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"awarer/internal/domain/checkpoint"
 	"awarer/internal/domain/doctor"
@@ -143,9 +142,10 @@ func remnantFinding(rem checkpointjson.Remnant) doctor.Finding {
 func (s *Service) checkOneCheckpoint(ctx context.Context, layout paths.Layout, repo *checkpointjson.Repo, id checkpoint.CheckpointID, verifier *checkpointBlobVerifier, rep *report) {
 	checkpointPath := filepath.Join(layout.CheckpointsDir(), id.String())
 
-	// The header is read for its own integrity, not its content: an unreadable header
-	// is the finding, and every per-entry check below works from the manifest.
-	if _, err := repo.Header(id); err != nil {
+	// An unreadable header is the finding; a readable one is what the manifest below is
+	// verified against.
+	h, err := repo.Header(id)
+	if err != nil {
 		// An incompatible schema is intact evidence this build has no reader for, not
 		// damage: report it distinctly (a stable code the user can act on) rather than as
 		// mysterious corruption. It is not repairable — awa does not migrate, decode, or
@@ -166,7 +166,13 @@ func (s *Service) checkOneCheckpoint(ctx context.Context, layout paths.Layout, r
 		rep.add(finding(code, doctor.SeverityError, doctor.SubsystemCheckpoints, checkpointPath, id.Short(), msg, false))
 		return
 	}
-	cur, err := stream.Open(ctx)
+	raw, err := stream.Open(ctx)
+	if err != nil {
+		code, msg := classifyManifestErr(err)
+		rep.add(finding(code, doctor.SeverityError, doctor.SubsystemCheckpoints, checkpointPath, id.Short(), msg, false))
+		return
+	}
+	cur, err := checkpoint.VerifiedManifest(h, verifier.hasher, raw)
 	if err != nil {
 		code, msg := classifyManifestErr(err)
 		rep.add(finding(code, doctor.SeverityError, doctor.SubsystemCheckpoints, checkpointPath, id.Short(), msg, false))
@@ -174,7 +180,10 @@ func (s *Service) checkOneCheckpoint(ctx context.Context, layout paths.Layout, r
 	}
 	defer func() { _ = cur.Close() }()
 
-	before := len(rep.findings)
+	// Blob findings come from entries the manifest has not yet been verified to hold:
+	// a substituted digest would otherwise surface as a missing blob and hide the
+	// manifest damage. They are held until the drain verifies, and dropped if it does not.
+	var blobFindings report
 	for cur.Next() {
 		rec := cur.Record()
 		e, ok := rec.Entry()
@@ -184,13 +193,15 @@ func (s *Service) checkOneCheckpoint(ctx context.Context, layout paths.Layout, r
 		if e.Kind != worktree.KindRegular || e.Storage != worktree.StorageBlob {
 			continue // directories, symlinks, and hash-only entries carry no blob
 		}
-		verifier.verify(e, checkpointPath, rep)
+		verifier.verify(e, checkpointPath, &blobFindings)
 	}
 	if err := cur.Err(); err != nil {
 		code, msg := classifyManifestErr(err)
 		rep.add(finding(code, doctor.SeverityError, doctor.SubsystemCheckpoints, checkpointPath, id.Short(), msg, false))
 		return
 	}
+	before := len(rep.findings)
+	rep.findings = append(rep.findings, blobFindings.findings...)
 	if err := drainCoverage(ctx, repo.Coverage, id); err != nil {
 		rep.add(finding(doctor.CodeCheckpointFrontierCorrupt, doctor.SeverityError, doctor.SubsystemCheckpoints,
 			checkpointPath, id.Short(), "checkpoint exclusion frontier is corrupt: "+err.Error(), false))
@@ -241,7 +252,8 @@ type checkpointBlobVerifier struct {
 }
 
 func newCheckpointBlobVerifier(layout paths.Layout, strict bool) *checkpointBlobVerifier {
-	// The hasher lets strict mode recompute blob digests; presence checks do not use it.
+	// The hasher is required in every mode: checkOneCheckpoint verifies each manifest's
+	// tree identity with it, and strict mode also recomputes blob digests.
 	hasher := blake3hash.New()
 	return &checkpointBlobVerifier{
 		blobs:    blobstore.New(layout, hasher),
@@ -334,15 +346,17 @@ func (v *checkpointBlobVerifier) verifyContent(e worktree.Entry, checkpointPath 
 // classifyManifestErr maps a checkpoint-store error to the most specific finding
 // code. A manifest the header promised but that is gone is missing-manifest;
 // anything else the store rejected (a malformed line, a truncated manifest, a bad
-// record) is manifest-corrupt.
+// record, a verification mismatch) is manifest-corrupt. A missing payload is also
+// tagged as store corruption, so its identity is checked first.
 func classifyManifestErr(err error) (doctor.FindingCode, string) {
-	if strings.Contains(err.Error(), "manifest is missing") {
+	switch {
+	case errors.Is(err, worktree.ErrManifestMissing):
 		return doctor.CodeCheckpointMissingManifest, "checkpoint manifest is missing: " + err.Error()
-	}
-	if errors.Is(err, checkpoint.ErrCorruptStore) {
+	case errors.Is(err, checkpoint.ErrCorruptStore):
 		return doctor.CodeCheckpointManifestCorrupt, "checkpoint manifest is corrupt: " + err.Error()
+	default:
+		return doctor.CodeCheckpointManifestCorrupt, "cannot read checkpoint manifest: " + err.Error()
 	}
-	return doctor.CodeCheckpointManifestCorrupt, "cannot read checkpoint manifest: " + err.Error()
 }
 
 // checkRuns validates every run entry through the run store, which verifies its

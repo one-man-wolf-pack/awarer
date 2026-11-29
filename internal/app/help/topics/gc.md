@@ -149,8 +149,8 @@ What a blocked run does NOT give you is a complete picture of what could be
 reclaimed. `gc` reports the candidates it classified safely and skips the stages it
 cannot classify safely, with a warning naming the skip. In particular the blob
 sweep needs a complete reachability set, so a lock, a checkpoint or run record it
-cannot read, or an unanchored `--committed` cutoff makes it report only the blobs it
-proved *referenced* and classify no unreachable ones at all — a false
+cannot read or verify, or an unanchored `--committed` cutoff makes it report only
+the blobs it proved *referenced* and classify no unreachable ones at all — a false
 "unreachable" would be data loss. The store's total footprint is still measured
 from the complete listing, but the planned-bytes figure beside it is missing
 whatever that skipped stage would have found. Treat a blocked plan as "here is the

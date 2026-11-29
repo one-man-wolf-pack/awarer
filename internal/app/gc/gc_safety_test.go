@@ -390,6 +390,9 @@ func TestCollectRetainsWhenWriterLockActive(t *testing.T) {
 
 	layout, _ := e.project.Paths()
 	blobsBefore, _ := blobstore.New(layout, blake3hash.New()).List()
+	if len(blobDeleteHashes(e.plan(t, now, nil, reqKeepLast(t, 1)))) == 0 {
+		t.Fatal("fixture: without the lock the plan must sweep a blob, or the lock assertions below are inert")
+	}
 
 	// An active writer checkpoint lock present during the run.
 	plantLock(t, e.root, "checkpoint-testhost-4242-abcd.lock",
@@ -400,6 +403,14 @@ func TestCollectRetainsWhenWriterLockActive(t *testing.T) {
 		Hostname:     "testhost",
 		ProcessAlive: func(int) bool { return true }, // owner alive → active writer
 	})
+	// The preview must not advertise a sweep the execution guard would later withhold.
+	dry, err := svc.Collect(context.Background(), reqDryRunKeepLast(t, 1), Request{Project: e.project, Config: e.cfg})
+	if err != nil {
+		t.Fatalf("dry-run Collect: %v", err)
+	}
+	if got := blobDeleteHashes(dry.Plan()); len(got) != 0 {
+		t.Fatalf("a lock-blocked preview advertises blob deletions %v", got)
+	}
 	res, err := svc.Collect(context.Background(), reqKeepLast(t, 1), Request{Project: e.project, Config: e.cfg})
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
@@ -410,14 +421,17 @@ func TestCollectRetainsWhenWriterLockActive(t *testing.T) {
 	if !res.Plan().LockBlocked() {
 		t.Fatal("an active writer lock at run time must make the authoritative plan lock-blocked")
 	}
+	if got := blobDeleteHashes(res.Plan()); len(got) != 0 {
+		t.Fatalf("a lock-blocked authoritative plan lists blob deletions %v", got)
+	}
 	blobsAfter, _ := blobstore.New(layout, blake3hash.New()).List()
 	if len(blobsAfter) != len(blobsBefore) {
 		t.Fatalf("no blob may be swept under an active writer lock: before %d after %d", len(blobsBefore), len(blobsAfter))
 	}
 }
 
-// TestCollectBlocksAndDoctorReportsCorruption proves that under a corrupt retained
-// manifest the blob sweep is skipped through the production path, nothing is deleted,
+// TestCollectBlocksAndDoctorReportsCorruption proves that under a corrupt checkpoint
+// header the blob sweep is skipped through the production path, nothing is deleted,
 // and doctor reports the corruption rather than the output implying a clean sweep.
 func TestCollectBlocksAndDoctorReportsCorruption(t *testing.T) {
 	e := newEnv(t)

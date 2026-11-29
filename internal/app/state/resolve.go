@@ -321,19 +321,7 @@ func (s *ResolvedState) Manifest(ctx context.Context) (worktree.ManifestCursor, 
 	if s.Kind != KindCheckpoint || s.Header == nil {
 		return cur, nil
 	}
-	reducer, err := worktree.NewTreeReducer(s.hash)
-	if err != nil {
-		_ = cur.Close()
-		return nil, err
-	}
-	return &verifyingCursor{
-		inner:    cur,
-		reducer:  reducer,
-		expected: s.Header.TreeHash,
-		stats:    s.Header.Stats,
-		count:    s.Header.RecordCount,
-		id:       s.Header.ID,
-	}, nil
+	return checkpoint.VerifiedManifest(*s.Header, s.hash, cur)
 }
 
 // Content loads the bytes of a regular entry's content for a diff, verifying
@@ -416,59 +404,6 @@ func (s *ResolvedState) verify(data []byte, expected hashing.ContentHash) error 
 	}
 	return nil
 }
-
-// verifyingCursor passes a checkpoint's manifest records through unchanged while
-// folding them into a tree reducer; at clean EOF it re-checks every derived field
-// the header duplicates — the tree hash, the per-kind stats, and the record count —
-// against the header. A mismatch (a tampered manifest, or a header that lies about
-// stats while keeping a valid tree hash and count) is surfaced as ErrCorruptStore,
-// so a header-only command can never trust a derived field a full read would
-// contradict. A partial read (early termination) does not run the check; the
-// comparison merge always drains both sides, so changes/diff get it for free.
-type verifyingCursor struct {
-	inner    worktree.ManifestCursor
-	reducer  *worktree.TreeReducer
-	expected hashing.TreeHash
-	stats    checkpoint.CheckpointStats
-	count    int
-	id       checkpoint.CheckpointID
-	err      error
-	done     bool
-}
-
-func (c *verifyingCursor) Next() bool {
-	if c.done {
-		return false
-	}
-	if !c.inner.Next() {
-		c.done = true
-		if err := c.inner.Err(); err != nil {
-			c.err = err
-			return false
-		}
-		red := c.reducer.Finish()
-		switch {
-		case red.Hash != c.expected:
-			c.err = fmt.Errorf("%w: checkpoint %s manifest tree hash %s does not match header %s", checkpoint.ErrCorruptStore, c.id, red.Hash, c.expected)
-		case checkpoint.StatsFromReduced(red.Stats) != c.stats:
-			c.err = fmt.Errorf("%w: checkpoint %s manifest stats %+v do not match header %+v", checkpoint.ErrCorruptStore, c.id, checkpoint.StatsFromReduced(red.Stats), c.stats)
-		case red.Count != c.count:
-			c.err = fmt.Errorf("%w: checkpoint %s manifest holds %d records, header declares %d", checkpoint.ErrCorruptStore, c.id, red.Count, c.count)
-		}
-		return false
-	}
-	rec := c.inner.Record()
-	if err := c.reducer.Add(rec); err != nil {
-		c.err = fmt.Errorf("%w: checkpoint %s: %v", checkpoint.ErrCorruptStore, c.id, err)
-		c.done = true
-		return false
-	}
-	return true
-}
-
-func (c *verifyingCursor) Record() worktree.ManifestRecord { return c.inner.Record() }
-func (c *verifyingCursor) Err() error                      { return c.err }
-func (c *verifyingCursor) Close() error                    { return c.inner.Close() }
 
 // ResolveRange resolves both sides of a range. Resolving left then right keeps
 // errors attributable to the side the user named.

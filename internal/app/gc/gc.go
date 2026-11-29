@@ -31,6 +31,7 @@ import (
 	"awarer/internal/app/lockrelease"
 	domconfig "awarer/internal/domain/config"
 	gcdom "awarer/internal/domain/gc"
+	"awarer/internal/domain/hashing"
 	"awarer/internal/domain/paths"
 	"awarer/internal/infra/blake3hash"
 	"awarer/internal/infra/blobstore"
@@ -128,6 +129,7 @@ type repos struct {
 	restores    *restorestore.Repo
 	blobs       *blobstore.FS
 	git         GitProvider
+	hasher      hashing.Hasher
 }
 
 // open builds the repositories for a request. The hasher needs nothing from the
@@ -148,6 +150,7 @@ func (s *Service) open(req Request) (repos, paths.Layout, error) {
 		restores:    restorestore.New(layout, hasher),
 		blobs:       blobstore.New(layout, hasher),
 		git:         git,
+		hasher:      hasher,
 	}, layout, nil
 }
 

@@ -419,12 +419,12 @@ func (p *planner) planBlobs(retainedSnaps, retainedRestores map[string]bool) err
 			continue
 		}
 		if err := p.markCheckpointBlobs(id, marked); err != nil {
-			// A retained checkpoint whose manifest cannot be read leaves reachability
-			// incomplete: block the sweep and report it as corruption.
+			// A retained checkpoint whose manifest cannot be read or verified leaves
+			// reachability incomplete: block the sweep and report it as corruption.
 			p.checkpointReadFailed = true
 			checkpointPath := filepath.Join(p.layout.CheckpointsDir(), idStr)
 			p.add(gcdom.KindCheckpoint, gcdom.ReasonCheckpointCorrupt, idStr, checkpointPath,
-				"checkpoint manifest is unreadable, blocking blob sweep: "+err.Error(), gcdom.UnmeasuredBytes())
+				"checkpoint manifest is unreadable or invalid, blocking blob sweep: "+err.Error(), gcdom.UnmeasuredBytes())
 		}
 	}
 
@@ -497,21 +497,39 @@ func (p *planner) planBlobs(retainedSnaps, retainedRestores map[string]bool) err
 	return nil
 }
 
-// markCheckpointBlobs streams a checkpoint's manifest and marks every regular,
-// blob-stored entry's content hash as reachable, never materializing the manifest.
+// markCheckpointBlobs streams a checkpoint's manifest through the header verifier and
+// marks its blob-stored content reachable, never materializing the manifest. Parsing
+// alone is not proof: a well-formed row with a substituted digest would leave the
+// blob it replaced unmarked, so only a drain the verifier certifies completes the
+// reachability this record contributes.
 func (p *planner) markCheckpointBlobs(id checkpoint.CheckpointID, marked map[string]bool) error {
+	h, err := p.repos.checkpoints.Header(id)
+	if err != nil {
+		return err
+	}
 	stream, err := p.repos.checkpoints.OpenManifest(id)
 	if err != nil {
 		return err
 	}
-	cur, err := stream.Open(p.ctx)
+	raw, err := stream.Open(p.ctx)
 	if err != nil {
 		return err
 	}
+	cur, err := checkpoint.VerifiedManifest(h, p.repos.hasher, raw)
+	if err != nil {
+		return err
+	}
+	return markStoredBlobs(cur, marked)
+}
+
+// markStoredBlobs drains cur, marking the content of every regular entry whose
+// recorded storage is a blob; a hash-only entry names content it never stored. Marks
+// made before a failure stay (they only ever retain), but the returned error means the
+// record's reachability is incomplete and must suppress the sweep.
+func markStoredBlobs(cur worktree.ManifestCursor, marked map[string]bool) error {
 	defer func() { _ = cur.Close() }()
 	for cur.Next() {
-		rec := cur.Record()
-		e, ok := rec.Entry()
+		e, ok := cur.Record().Entry()
 		if !ok {
 			continue // skipped records carry no blob
 		}
@@ -633,18 +651,7 @@ func (p *planner) markRestoreBlobs(id restoredom.OperationID, marked map[string]
 	if err != nil {
 		return err
 	}
-	defer func() { _ = cur.Close() }()
-	for cur.Next() {
-		e, ok := cur.Record().Entry()
-		if !ok {
-			continue
-		}
-		if e.Kind != worktree.KindRegular || e.Storage != worktree.StorageBlob {
-			continue
-		}
-		marked[e.Content.String()] = true
-	}
-	return cur.Err()
+	return markStoredBlobs(cur, marked)
 }
 
 // restorePath renders a recovery observation's on-disk location for a report line.
