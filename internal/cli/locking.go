@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"awarer/internal/app/lockrelease"
@@ -49,7 +48,7 @@ func newPresenceLocker(ctx context.Context, layout paths.Layout, op lockfile.Ope
 func (p presenceLocker) Acquire() (func() error, error) {
 	ctx, cancel := context.WithTimeout(lockParent(p.ctx), p.timeout)
 	defer cancel()
-	lease, err := lockfile.AcquirePresence(ctx, p.root, p.locksDir, p.op, lockfile.Owner{})
+	lease, err := acquirePresence(ctx, p.root, p.locksDir, p.op, lockfile.Owner{})
 	if err != nil {
 		return nil, err
 	}
@@ -85,26 +84,25 @@ func (c collectorLocker) Acquire() (func() error, error) {
 	lease, err := acquireCollectorExclusive(ctx, c.root, c.locksDir, c.op, lockfile.Owner{})
 	if err != nil {
 		// A lock taken and then not released while giving up is still on disk; it is
-		// reported as a release failure whatever the giving up is reported as.
-		cause, release := err, error(nil)
+		// reported as a release failure beside why the acquisition gave up. That reason
+		// — the configured wait running out, an interruption, or a failed check — is the
+		// lock library's to state, and it alone decides the exit.
 		var abandoned *lockfile.AbandonError
 		if errors.As(err, &abandoned) {
-			cause, release = abandoned.Err, abandoned.Release
+			return nil, lockrelease.Join(abandoned.Err, abandoned.Release)
 		}
-		// The lock library reports every abandoned wait as a timeout. Only the root
-		// context tells an operator's Ctrl+C from the configured wait running out, and
-		// reporting the former as the latter would exit 6 for an interruption.
-		if perr := lockParent(c.ctx).Err(); perr != nil {
-			cause = fmt.Errorf("%s interrupted while waiting for exclusive access: %w", c.op, perr)
-		}
-		return nil, lockrelease.Join(cause, release)
+		return nil, err
 	}
 	return lease.Release, nil
 }
 
-// acquireCollectorExclusive lets a test give the collector acquisition a failure;
-// production uses lockfile's unchanged.
-var acquireCollectorExclusive = lockfile.AcquireCollectorExclusive
+// acquirePresence, acquireExclusive and acquireCollectorExclusive let a test observe
+// or replace a lock acquisition; production uses lockfile's unchanged.
+var (
+	acquirePresence           = lockfile.AcquirePresence
+	acquireExclusive          = lockfile.AcquireExclusive
+	acquireCollectorExclusive = lockfile.AcquireCollectorExclusive
+)
 
 // restoreExclusiveLocker adapts lockfile.AcquireExclusive to the LockAcquirer port
 // for "awa restore --apply". It is a named exclusive lock rather than the collector
@@ -131,7 +129,7 @@ func newRestoreExclusiveLocker(ctx context.Context, layout paths.Layout, timeout
 func (r restoreExclusiveLocker) Acquire() (func() error, error) {
 	ctx, cancel := context.WithTimeout(lockParent(r.ctx), r.timeout)
 	defer cancel()
-	lease, err := lockfile.AcquireExclusive(ctx, r.root, r.locksDir, lockfile.RestoreLockName, lockfile.OpRestore, lockfile.Owner{})
+	lease, err := acquireExclusive(ctx, r.root, r.locksDir, lockfile.RestoreLockName, lockfile.OpRestore, lockfile.Owner{})
 	if err != nil {
 		return nil, err
 	}

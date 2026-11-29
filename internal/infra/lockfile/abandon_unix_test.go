@@ -3,6 +3,7 @@
 package lockfile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -51,5 +52,19 @@ func TestAbandonKeepsAReleaseFailureBesideWhyItGaveUp(t *testing.T) {
 	}
 	if _, serr := os.Lstat(filepath.Join(locksDir, CollectorLockName)); serr != nil {
 		t.Errorf("the unreleased lock is gone (%v), so the failure claimed is not real", serr)
+	}
+
+	// An interrupted wait abandons the same way: the interruption stays the reason —
+	// never a timeout — and the release failure stays beside it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	interrupted := waitStopped(ctx, "lockfile: doctor-repair waiting for writers")
+	err = abandon(interrupted, held)
+	ab = nil
+	if !errors.As(err, &ab) || ab.Release == nil {
+		t.Fatalf("interrupted abandon with a failed release = %v, want an AbandonError", err)
+	}
+	if !errors.Is(ab.Err, context.Canceled) || errors.Is(err, ErrLockTimeout) {
+		t.Fatalf("AbandonError.Err = %v, want the interruption and no timeout", ab.Err)
 	}
 }

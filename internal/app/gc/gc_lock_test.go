@@ -70,6 +70,61 @@ func TestExecuteTimesOutOnActiveCollectorLock(t *testing.T) {
 	}
 }
 
+// TestCollectInterruptedWhileWaitingForTheCollectorLease: gc owns this wait itself, not
+// through the CLI. Cancelling the operation while another collector holds the lease is
+// an interruption — never ErrLockTimeout, though most of [locks].timeout remains — and
+// it deletes nothing; the zero timeout on the same held lease stays the timeout.
+func TestCollectInterruptedWhileWaitingForTheCollectorLease(t *testing.T) {
+	e := newEnv(t)
+	e.writeFiles(t, map[string]string{"a.go": "package a"})
+	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
+	e.checkpointAt(t, now.Add(-2*time.Hour))
+	e.checkpointAt(t, now.Add(-time.Hour))
+
+	locksDir := filepath.Join(e.root, ".awa", "locks")
+	held, err := lockfile.AcquireExclusive(context.Background(), e.root, locksDir, lockfile.CollectorLockName, lockfile.OpGC, lockfile.Owner{})
+	if err != nil {
+		t.Fatalf("seed collector lock: %v", err)
+	}
+	defer func() { _ = held.Release() }()
+	svc := New(Deps{
+		Now:          func() time.Time { return now },
+		Hostname:     "testhost",
+		ProcessAlive: func(int) bool { return true },
+	})
+	checkpoints := func() int {
+		t.Helper()
+		ids, err := filepath.Glob(filepath.Join(e.root, ".awa", "checkpoints", "*", "header.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids)
+	}
+
+	e.cfg.Locks.Timeout = domconfig.Duration(time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = svc.Collect(ctx, reqKeepLast(t, 1), Request{Project: e.project, Config: e.cfg})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, lockfile.ErrLockTimeout) {
+		t.Fatalf("interrupted collect err = %v, want context.Canceled and no ErrLockTimeout", err)
+	}
+	if !strings.Contains(err.Error(), lockfile.CollectorLockName) {
+		t.Fatalf("interrupted collect err = %v, want the cancellation from the lease wait", err)
+	}
+	if n := checkpoints(); n != 2 {
+		t.Fatalf("interrupted collect left %d checkpoints, want both", n)
+	}
+
+	e.cfg.Locks.Timeout = 0
+	_, err = svc.Collect(context.Background(), reqKeepLast(t, 1), Request{Project: e.project, Config: e.cfg})
+	if !errors.Is(err, lockfile.ErrLockTimeout) || errors.Is(err, context.Canceled) {
+		t.Fatalf("zero-timeout collect err = %v, want ErrLockTimeout", err)
+	}
+	if n := checkpoints(); n != 2 {
+		t.Fatalf("timed-out collect left %d checkpoints, want both", n)
+	}
+}
+
 // TestExecuteReacquiresLeftoverCollectorLock proves a leftover gc.lock file that no
 // process holds does not block a new gc: the exclusive acquire reacquires it (the
 // flock backend needs no stale detection) and execution proceeds.

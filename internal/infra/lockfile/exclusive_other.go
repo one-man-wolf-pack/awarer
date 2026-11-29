@@ -24,7 +24,7 @@ import (
 // one holder of that name proceeds at a time. On a collision it classifies the
 // conflicting token through the same Parse/Classify path doctor and gc use: a stale
 // recognized lock is reclaimed and acquisition retries; a live owner is waited on with
-// backoff until ctx is done (then ErrLockTimeout); an unrecognized lock returns
+// backoff until ctx is done (classified by waitStopped); an unrecognized lock returns
 // ErrLockUnknown immediately and is never removed.
 func acquireCollector(ctx context.Context, root, locksDir, name string, op Operation, o Owner) (*Lease, error) {
 	relDir, err := fsx.RelUnder(root, locksDir)
@@ -54,7 +54,7 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 			// removal is completing now. Neither is a lock to classify: publish again,
 			// after the bounded wait, so a removal still completing is not polled hot.
 			if err := waitBackoff(ctx, &backoff, maxBackoff); err != nil {
-				return nil, fmt.Errorf("lockfile: %s waiting for %q to be released: %w", op, name, ErrLockTimeout)
+				return nil, waitStopped(ctx, fmt.Sprintf("lockfile: %s waiting for %q to be released", op, name))
 			}
 			continue
 		}
@@ -109,7 +109,7 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 		}
 		// A live owner holds it: wait with bounded backoff until the caller's deadline.
 		if err := waitBackoff(ctx, &backoff, maxBackoff); err != nil {
-			return nil, fmt.Errorf("lockfile: %s is held by %s (pid %d on %s): %w", op, conflict.Operation, conflict.PID, conflict.Hostname, ErrLockTimeout)
+			return nil, waitStopped(ctx, fmt.Sprintf("lockfile: %s is held by %s (pid %d on %s)", op, conflict.Operation, conflict.PID, conflict.Hostname))
 		}
 	}
 }

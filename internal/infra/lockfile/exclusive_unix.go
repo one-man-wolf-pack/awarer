@@ -28,7 +28,7 @@ const exclusiveLockPerm = paths.FilePerm
 // does not exist here. The lock file persists between runs only as a human-readable
 // diagnostic record (operation, pid, host, time); its contents are never the source
 // of truth for who holds the lock. ctx bounds the wait for a live holder; if the lock
-// is not released before ctx is done, ErrLockTimeout is returned.
+// is not released before ctx is done, the wait's end is classified by waitStopped.
 func acquireCollector(ctx context.Context, root, locksDir, name string, op Operation, o Owner) (*Lease, error) {
 	relDir, err := fsx.RelUnder(root, locksDir)
 	if err != nil {
@@ -62,7 +62,7 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 		case <-ctx.Done():
 			timer.Stop()
 			_ = f.Close()
-			return nil, fmt.Errorf("lockfile: %s is held by another collector (%s): %w", op, name, ErrLockTimeout)
+			return nil, waitStopped(ctx, fmt.Sprintf("lockfile: %s is held by another collector (%s)", op, name))
 		case <-timer.C:
 		}
 		if backoff < maxBackoff {

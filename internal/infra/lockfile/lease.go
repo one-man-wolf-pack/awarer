@@ -25,7 +25,21 @@ const presencePerm = paths.ReadOnlyFilePerm
 // owner held it (the exclusive collector lock, or, for a writer, an active
 // collector it had to stand down for) longer than the caller was willing to wait.
 // The CLI maps it to the lock-timeout exit code (6), distinct from the state-action-required code.
+// Only the wait's deadline expiring produces it; see waitStopped.
 var ErrLockTimeout = errors.New("lock acquisition timed out")
+
+// waitStopped is the error for a bounded lock wait that ctx ended. Callers bound the
+// wait by a deadline derived from the operation's root context, so the deadline
+// expiring is the configured wait running out — ErrLockTimeout — while any other end
+// is the operation itself being cancelled, which keeps ctx's own error so it is
+// classified as an interruption rather than a timeout. blocked states what the wait
+// was blocked on.
+func waitStopped(ctx context.Context, blocked string) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w", blocked, ErrLockTimeout)
+	}
+	return fmt.Errorf("%s; the wait was interrupted: %w", blocked, ctx.Err())
+}
 
 // ErrLockUnknown reports that a required lock could not be acquired because a
 // conflicting lock file is unrecognized (an unsupported schema, malformed JSON,
@@ -174,7 +188,8 @@ func (l *Lease) State() LeaseState { return l.state }
 // collector lock and then scanning for presence tokens, this publish-then-check
 // ordering guarantees gc's deletion phase and a writer's work never overlap — the
 // safety the one-shot observation alone could not provide. ctx bounds the wait; if a
-// collector outlasts it, ErrLockTimeout is returned. The token is published with
+// collector outlasts its deadline, ErrLockTimeout is returned, and if ctx is cancelled
+// instead, its own error is (see waitStopped). The token is published with
 // fsx.PublishBytesNoFollow (root-safe, no-follow, creates .awa/locks on demand), and
 // is left for doctor to reclaim if the writer dies without releasing it.
 func AcquirePresence(ctx context.Context, root, locksDir string, op Operation, owner Owner) (*Lease, error) {
@@ -225,7 +240,7 @@ func AcquirePresence(ctx context.Context, root, locksDir string, op Operation, o
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, fmt.Errorf("lockfile: %s blocked by an active collector (%s): %w", op, CollectorLockName, ErrLockTimeout)
+			return nil, waitStopped(ctx, fmt.Sprintf("lockfile: %s blocked by an active collector (%s)", op, CollectorLockName))
 		case <-timer.C:
 		}
 		if backoff < maxBackoff {
@@ -261,9 +276,10 @@ func ExclusiveLockReportsUnknown(e ScanEntry) bool { return collectorLockReports
 // backed by an advisory whole-file lock (flock): the kernel releases it when the holder
 // dies, so there is no stale lock to detect or steal. Elsewhere it falls back to a
 // best-effort file-content protocol. Either way a live holder is waited on until ctx is
-// done (then ErrLockTimeout); the lock file's contents are only ever a diagnostic
-// record, never the authority for ownership. The per-platform mechanics live in
-// acquireCollector (exclusive_unix.go / exclusive_other.go).
+// done (then ErrLockTimeout on its deadline, or its own error on cancellation — see
+// waitStopped); the lock file's contents are only ever a diagnostic record, never the
+// authority for ownership. The per-platform mechanics live in acquireCollector
+// (exclusive_unix.go / exclusive_other.go).
 func AcquireExclusive(ctx context.Context, root, locksDir, name string, op Operation, owner Owner) (*Lease, error) {
 	if !op.Valid() {
 		return nil, fmt.Errorf("lockfile: refusing to acquire unknown operation %q", op)
@@ -277,10 +293,10 @@ func AcquireExclusive(ctx context.Context, root, locksDir, name string, op Opera
 // destructive maintenance that must run alone (doctor --repair): unlike gc, which
 // retains and reports when a writer is present, a repair waits the in-flight writers
 // out. New writers cannot start meanwhile — they stand down for the held collector
-// lock — so the wait is bounded; if it is not reached before ctx expires (or the
-// scan fails), the lock is released and the error is returned — an AbandonError when
-// that release fails too. gc instead pairs a
-// plain AcquireExclusive with its own abort-on-writer check.
+// lock — so the wait is bounded; if it is not reached before ctx ends (its deadline is
+// a timeout, a cancellation an interruption — see waitStopped) or the scan fails, the
+// lock is released and the error is returned — an AbandonError when that release fails
+// too. gc instead pairs a plain AcquireExclusive with its own abort-on-writer check.
 func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Operation, owner Owner) (*Lease, error) {
 	o := owner.withDefaults()
 	lease, err := AcquireExclusive(ctx, root, locksDir, CollectorLockName, op, o)
@@ -311,7 +327,7 @@ func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Op
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, abandon(fmt.Errorf("lockfile: %s timed out waiting for an active writer to finish (%s): %w", op, detail, ErrLockTimeout), lease)
+			return nil, abandon(waitStopped(ctx, fmt.Sprintf("lockfile: %s waiting for an active writer to finish (%s)", op, detail)), lease)
 		case <-timer.C:
 		}
 		if backoff < maxBackoff {
@@ -325,8 +341,9 @@ func AcquireCollectorExclusive(ctx context.Context, root, locksDir string, op Op
 
 // AbandonError is an acquisition that gave up after it had already taken a lease and
 // then failed to release that lease, so the lock is still on disk. Err is why it gave
-// up and decides how the failure is classified; Release is kept beside it so a caller
-// that rewrites Err — an interruption reported as such — still reports the lock.
+// up — a timeout, an interruption or a failed check — and alone decides how the
+// failure is classified; Release is kept beside it so a caller that reports the two
+// apart still reports the lock.
 type AbandonError struct {
 	Err     error
 	Release error
