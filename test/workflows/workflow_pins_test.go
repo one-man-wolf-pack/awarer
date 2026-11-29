@@ -72,7 +72,7 @@ var reviewedSecretSteps = []string{
 	strings.Join([]string{
 		"      - name: Mint the tap installation token",
 		"        id: tap-token",
-		"        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3",
+		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0",
 		"        with:",
 		"          client-id: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID }}",
 		"          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}",
@@ -111,7 +111,7 @@ var releasePublisher = strings.Join([]string{
 	"        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0",
 	"        with:",
 	"          distribution: goreleaser",
-	"          version: v2.18.2",
+	"          version: v2.20.3",
 	"          args: release --clean",
 	"        env:",
 	"          GITHUB_TOKEN: ${{ github.token }}",
