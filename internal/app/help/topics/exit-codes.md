@@ -98,11 +98,33 @@ and a failed or interrupted `awa doctor --repair` names the repairs it completed
 `--json` prints no document. `awa doctor` reports the lock left behind as stale once its owner
 has exited, and `awa doctor --repair` removes it.
 
+## Work that completed before awa failed
+
+A failure after the work itself completed does not undo it. That covers failing to
+record an `awa run` whose command already ran, and failing to deliver the output a
+command promised — the wrapped command's live or replayed output, its `--display`
+tail or summary, the JSON document, the checkpoint or restore report. It is an awa
+failure: exit 1, or the exit of an earlier awa failure such as 5 for a corrupt
+store, never the wrapped command's own exit. The message names what completed —
+the command's own exit or signal, the recorded or replayed run, the published
+checkpoint, the applied or partial restore and its recovery reference — so read it
+before re-running anything that has side effects. A run named as recorded is in
+`awa run log`. When recording failed, the message says no run record is confirmed
+and names no run id; an id awa allocated for a record it could not publish is not
+a stored run. If awa could not learn how the command ended, the message says only
+that it started: its exit is unknown, and nothing is recorded. Output that could
+not be delivered is named as such. Some of it may never have reached you, and the
+stored record, when there is one, keeps what was captured. A requested tail or
+summary still prints, without the usual footer. Under `--json` stdout is empty
+when the failure came before the document, and `partial output:` on stderr marks
+one that broke off part-way.
+
 ## Wrapped children
 
 `awa run` is special: when the wrapped command actually executes, or a cache hit
 is replayed, awa returns the wrapped command's own exit code rather than an awa
-code. A failure to write awa's own output is still reported as an awa error.
+code. A failure to record the run, or to deliver its output or awa's own, is still
+reported as an awa error, as described above.
 
 Because a wrapped child may exit with a code that overlaps awa's 1-6 range, `$?`
 alone cannot distinguish an awa-origin failure from a child result. What settles

@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -155,8 +156,9 @@ type Result struct {
 	Written bool
 	// Recorded reports whether this invocation has a durable run record — true on a
 	// hit (the existing record) and on any miss persisted as history (reusable,
-	// record-only, mutating, or unknown-post-state), false only when capture was
-	// disabled so nothing was recorded.
+	// record-only, mutating, or unknown-post-state). It is false when capture was
+	// disabled, so nothing was recorded, and when Run also returns an error, so no
+	// record is confirmed.
 	Recorded bool
 	// Reuse is the typed reuse classification of the run: the existing record's on a
 	// hit, the freshly recorded run's on a miss. It is meaningful only when Recorded;
@@ -165,10 +167,17 @@ type Result struct {
 	// Recorded before treating Reuse as a stored fact.
 	Reuse runcache.ReuseState
 	// RunID identifies a resolvable stored entry: set on a hit (the existing entry)
-	// and on any recorded miss (the just-written one, reusable or not); zero only when
-	// nothing was recorded.
+	// and on any recorded miss (the just-written one, reusable or not); zero when
+	// nothing was recorded or no record is confirmed.
 	RunID     runcache.RunID
 	Execution Execution
+	// Delivery is the first failure to write an executed command's live output to the
+	// request's Stdout or Stderr, nil when every such write succeeded. Capture and the
+	// record do not depend on it: the stored output and exit are the command's own,
+	// whatever reached the display. It is not an error of the run itself, so Run
+	// reports it here, beside its outcome, for the caller that owns those streams to
+	// report as its own failure to deliver output.
+	Delivery error
 	// Performance carries bounded, actionable latency diagnostics for this invocation
 	// (currently a large watched effect root that dominated state observation). It is
 	// advisory presentation, never a correctness signal, and is empty when no known
@@ -244,12 +253,19 @@ func effectDiagnosisFrom(reuse runcache.ReuseState, post runcache.EffectReport) 
 // Execution is the metadata of one run, recorded whether or not it was stored, so
 // the CLI can report an uncached run without inventing a persisted entry for it.
 type Execution struct {
-	KeyInput   runcache.KeyInput
-	Exit       runcache.ExitStatus
+	KeyInput runcache.KeyInput
+	Exit     runcache.ExitStatus
+	// StartedAt is when the command's process started; it is zero for an execution
+	// that never started.
 	StartedAt  time.Time
 	FinishedAt time.Time
-	Decision   runcache.CacheDecision
-	Skipped    runcache.SkippedSummary
+	// OutcomeUnavailable reports that the process started but the OS wait established
+	// no outcome. Only StartedAt is then known: Exit (and Result.ExitCode), FinishedAt
+	// and the duration are unset, not a clean exit at an unknown time, so nothing may
+	// read them. It accompanies an error, and such a run is never recorded.
+	OutcomeUnavailable bool
+	Decision           runcache.CacheDecision
+	Skipped            runcache.SkippedSummary
 	// Mutation is the outcome of the run mutation guard: whether the command changed
 	// observed state between the pre-run and post-run scans, or the post-run scan
 	// failed. It is the zero value (MutationUnobserved) for a replayed hit, which
@@ -330,13 +346,17 @@ func executionFromEntry(entry runcache.RunEntry) Execution {
 // Run executes the request through the cache: it scans the inputs, builds the
 // key, replays a cached result on a hit, or runs the command and atomically
 // publishes a complete entry on a miss. It returns the wrapped command's exit
-// code; an awa execution or storage failure is returned as an error.
+// code; an awa execution or storage failure is returned as an error. Once the
+// command has started, a later failure — establishing its outcome, recording it,
+// or releasing the lock — is returned with the Result of what had happened: its
+// start, its own outcome and timing when known, the observations already made, and
+// a run id only for a confirmed record.
 func (s *Service) Run(ctx context.Context, req Request) (res Result, err error) {
 	if len(req.Argv) == 0 {
 		return Result{}, fmt.Errorf("run: empty command")
 	}
-	// The output sinks are written through io.MultiWriter on a miss; normalize a
-	// nil sink to io.Discard so a caller that omits one never triggers a panic.
+	// A miss writes the output sinks through its live sinks; normalize a nil sink to
+	// io.Discard so a caller that omits one never triggers a panic.
 	if req.Stdout == nil {
 		req.Stdout = io.Discard
 	}
@@ -415,8 +435,7 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 	// The presence lock covering this miss (the index scan and this entry's publish)
 	// is held by Run for the whole call, so execute does not acquire its own.
 	var pending runcache.PendingRun
-	stdoutSink := req.Stdout
-	stderrSink := req.Stderr
+	var captureOut, captureErrW io.Writer
 	if capture {
 		p, err := s.deps.Store.Begin(runcache.CaptureLimits{
 			MaxStdout: effCfg.Run.MaxStdoutSize.Bytes(),
@@ -426,9 +445,10 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 			return Result{}, err
 		}
 		pending = p
-		stdoutSink = io.MultiWriter(req.Stdout, p.Stdout())
-		stderrSink = io.MultiWriter(req.Stderr, p.Stderr())
+		captureOut, captureErrW = p.Stdout(), p.Stderr()
 	}
+	stdoutSink, liveOut := newLiveSink(req.Stdout, captureOut)
+	stderrSink, liveErr := newLiveSink(req.Stderr, captureErrW)
 
 	if err := ctx.Err(); err != nil {
 		if pending != nil {
@@ -445,19 +465,76 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 		Stdout: stdoutSink,
 		Stderr: stderrSink,
 	})
-	if err != nil {
+	if err != nil && runRes.StartedAt.IsZero() {
+		// The child never started: nothing about it is known.
 		if pending != nil {
 			_ = pending.Discard()
 		}
 		return Result{}, err
+	}
+	if errors.Is(err, runcache.ErrOutcomeUnavailable) {
+		// The child started but its outcome is unknown. The known start and what awa
+		// displayed of its output are kept with the error; no exit, finish time or
+		// completion is invented, and nothing is finalized, observed or recorded.
+		if pending != nil {
+			_ = pending.Discard()
+		}
+		return Result{
+			Status: kc.BaseStatus,
+			Key:    kc.Key,
+			Execution: Execution{
+				KeyInput:           kc.KeyInput,
+				StartedAt:          runRes.StartedAt,
+				OutcomeUnavailable: true,
+				Skipped:            kc.Skipped,
+				ProbeAuthorization: kc.Authorization,
+			},
+			Delivery:     displayErr(liveOut, liveErr),
+			effectReport: kc.EffectReport,
+		}, err
+	}
+
+	// From here the child has exited and its outcome is known. A later failure keeps
+	// that outcome — and what awa could or could not show of its output — with the
+	// error, so it is reported rather than erased; nothing is retried, and a capture
+	// that is incomplete is discarded, never published.
+	delivery := displayErr(liveOut, liveErr)
+	completed := func(cause error) (Result, error) {
+		if pending != nil {
+			_ = pending.Discard()
+		}
+		return Result{
+			Status:   kc.BaseStatus,
+			Key:      kc.Key,
+			ExitCode: runRes.Exit.Code,
+			Execution: Execution{
+				KeyInput:           kc.KeyInput,
+				Exit:               runRes.Exit,
+				StartedAt:          runRes.StartedAt,
+				FinishedAt:         runRes.FinishedAt,
+				Skipped:            kc.Skipped,
+				ProbeAuthorization: kc.Authorization,
+			},
+			Delivery:     delivery,
+			effectReport: kc.EffectReport,
+		}, cause
+	}
+	if cerr := captureErr(liveOut, liveErr); cerr != nil {
+		return completed(fmt.Errorf("recording the run failed while capturing its output: %w", cerr))
+	}
+	// A display that failed with nothing left to capture its stream stops that copy,
+	// and the runner reports the very error that display returned — for either
+	// stream, whichever copy failed first: that is the delivery failure already kept,
+	// not a second failure of the run.
+	if err != nil && !echoesDisplayFailure(err, liveOut, liveErr) {
+		return completed(err)
 	}
 
 	var soCap, seCap runcache.OutputCapture
 	if pending != nil {
 		soCap, seCap, err = pending.Finalize()
 		if err != nil {
-			_ = pending.Discard()
-			return Result{}, err
+			return completed(fmt.Errorf("recording the run failed while finalizing its captured output: %w", err))
 		}
 	}
 
@@ -481,10 +558,7 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 	if probesDeclared(validation) && kc.CanWrite && (!failed || cacheFailedOK) {
 		postFacts, _, err = kc.acquire(ctx, validation)
 		if err != nil {
-			if pending != nil {
-				_ = pending.Discard()
-			}
-			return Result{}, err
+			return completed(fmt.Errorf("acquiring the run's post-run identity facts failed: %w", err))
 		}
 		factsReason = postRunFactsReason(validation, postFacts)
 	}
@@ -532,64 +606,66 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 		ProbeAuthorization: kc.Authorization,
 	}
 
-	// A run id and a durable record are produced whenever output was captured, so a
-	// non-reusable, mutating, or record-only run becomes inspectable history; only a
-	// capture-disabled run has no record and no id.
-	var runID runcache.RunID
-	recorded := false
-	if record {
-		id, err := runcache.NewRunID(runRes.StartedAt.UnixNano(), s.deps.Rand)
-		if err != nil {
-			_ = pending.Discard()
-			return Result{}, err
-		}
-		entry := runcache.RunEntry{
-			ID:           id,
-			Key:          kc.Key,
-			KeyInput:     kc.KeyInput,
-			StartedAt:    runRes.StartedAt,
-			FinishedAt:   runRes.FinishedAt,
-			Exit:         runRes.Exit,
-			Stdout:       soCap,
-			Stderr:       seCap,
-			Decision:     decision,
-			Skipped:      kc.Skipped,
-			Reuse:        reuse,
-			Mutation:     mutation,
-			EffectGuard:  effect,
-			PostRunFacts: postFacts,
-		}
-		afterFrontier, _, _ := afterScan.Coverage().Frontier()
-		obs := runcache.RunObservations{
-			Before:               kc.BeforeManifest(),
-			After:                afterScan.Manifest(),
-			BeforeScanConfigHash: kc.BeforeScanConfigHash(),
-			AfterScanConfigHash:  afterScan.Meta().ConfigHash,
-			BeforeFrontier:       kc.BeforeFrontier(),
-			AfterFrontier:        afterFrontier,
-		}
-		if err := pending.Commit(ctx, entry, obs); err != nil {
-			return Result{}, err
-		}
-		runID = id
-		recorded = true
-	} else if pending != nil {
-		_ = pending.Discard()
-	}
-
-	return Result{
+	res := Result{
 		Status:          kc.BaseStatus,
 		Key:             kc.Key,
 		ExitCode:        runRes.Exit.Code,
-		Written:         publishPointer,
-		Recorded:        recorded,
 		Reuse:           reuse,
-		RunID:           runID,
 		Execution:       exec,
 		Performance:     runPerformance(req.Policy, []inputReport{kc.InputReport, afterInput}, kc.EffectReport, effectPost),
 		EffectDiagnosis: effectDiagnosisFrom(reuse, effectPost),
+		Delivery:        delivery,
 		effectReport:    kc.EffectReport,
-	}, nil
+	}
+
+	// A run id and a durable record are produced whenever output was captured, so a
+	// non-reusable, mutating, or record-only run becomes inspectable history; only a
+	// capture-disabled run has no record and no id. A failed recording keeps every
+	// fact established so far but names no run: an allocated id is not a stored run,
+	// and a failed Commit — whose rollback may itself have failed — confirms nothing.
+	if !record {
+		if pending != nil {
+			_ = pending.Discard()
+		}
+		return res, nil
+	}
+	id, err := runcache.NewRunID(runRes.StartedAt.UnixNano(), s.deps.Rand)
+	if err != nil {
+		_ = pending.Discard()
+		return res, fmt.Errorf("recording the run failed while allocating its id: %w", err)
+	}
+	entry := runcache.RunEntry{
+		ID:           id,
+		Key:          kc.Key,
+		KeyInput:     kc.KeyInput,
+		StartedAt:    runRes.StartedAt,
+		FinishedAt:   runRes.FinishedAt,
+		Exit:         runRes.Exit,
+		Stdout:       soCap,
+		Stderr:       seCap,
+		Decision:     decision,
+		Skipped:      kc.Skipped,
+		Reuse:        reuse,
+		Mutation:     mutation,
+		EffectGuard:  effect,
+		PostRunFacts: postFacts,
+	}
+	afterFrontier, _, _ := afterScan.Coverage().Frontier()
+	obs := runcache.RunObservations{
+		Before:               kc.BeforeManifest(),
+		After:                afterScan.Manifest(),
+		BeforeScanConfigHash: kc.BeforeScanConfigHash(),
+		AfterScanConfigHash:  afterScan.Meta().ConfigHash,
+		BeforeFrontier:       kc.BeforeFrontier(),
+		AfterFrontier:        afterFrontier,
+	}
+	if err := pending.Commit(ctx, entry, obs); err != nil {
+		return res, fmt.Errorf("recording the run failed while publishing its record: %w", err)
+	}
+	res.RunID = id
+	res.Recorded = true
+	res.Written = publishPointer
+	return res, nil
 }
 
 // verifyPayloads confirms both of a hit entry's stored output streams match their

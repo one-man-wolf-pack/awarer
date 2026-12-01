@@ -267,3 +267,43 @@ func withCompleted(c error, completed string) error {
 	}
 	return fmt.Errorf("%w; %s", c, completed)
 }
+
+// outputFailure states a failure to deliver output a command promised: what names
+// the output and err is the write failure. partial reports that stdout had already
+// received part of that payload, which a consumer must then discard; the message
+// says so with the "partial output:" token the machine-output contract names.
+func outputFailure(what string, err error, partial bool) error {
+	msg := what + " failed: " + err.Error()
+	if partial {
+		msg = "partial output: " + msg
+	}
+	return errors.New(msg)
+}
+
+// classifyWithDelivery classifies a command's failure when, besides its own failure
+// and any failed lock release (see classifyWithRelease), the output it promised could
+// not be delivered. Delivery is reported but never decides the exit of an existing
+// failure; alone it is a generic failure (1), whatever exit the completed work had —
+// a wrapped child's included. completed states the work already done, as for
+// classifyWithRelease, so an undelivered report is not read as undone work.
+func classifyWithDelivery(err, delivery error, completed string, classify func(error) error) error {
+	switch {
+	case delivery == nil:
+		return classifyWithRelease(err, completed, classify)
+	case err == nil:
+		return genericErrorf("%s", joinFacts(delivery.Error(), completed))
+	default:
+		return classifyWithRelease(err, joinFacts(completed, delivery.Error()), classify)
+	}
+}
+
+// joinFacts joins the non-empty parts of a failure message in order.
+func joinFacts(parts ...string) string {
+	kept := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, "; ")
+}

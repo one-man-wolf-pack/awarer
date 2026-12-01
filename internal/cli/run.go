@@ -555,21 +555,37 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 		Stdout: outW,
 		Stderr: errW,
 	})
-	if err != nil {
-		// A run whose lock failed to release still ran: its record and child outcome are
-		// reported with the failure, and the exit is awa's, not the child's. The output
-		// the requested display holds is shown first; the footer is not, since the
-		// invocation failed.
-		if !inv.options.JSON {
-			renderReleaseFailedRunDisplay(w, svc, mode, res, err, ringOut, ringErr)
-		}
-		return classifyWithRelease(err, runCompleted(res), func(err error) error {
+	failure := func(err, delivery error) error {
+		_, primary := lockrelease.Split(err)
+		return classifyWithDelivery(err, delivery, runCompleted(res, primary != nil), func(err error) error {
 			var refusal *apprun.EnvRequirementError
 			if errors.As(err, &refusal) {
 				return envRequirementRefusal(refusal.Requirement, resolved.OriginOf("run.required_env"))
 			}
 			return classifyRunError(err)
 		})
+	}
+	if err != nil || res.Delivery != nil {
+		// A run that failed after it completed — recording it, delivering its live
+		// output, or releasing its lock — still ran: the child's outcome and any
+		// confirmed record are reported with the failure, and the exit is awa's, not the
+		// child's. The output the requested display holds is shown first, from the same
+		// owners as ever (a miss's live rings, a hit's replay); the footer is not, since
+		// the invocation failed.
+		var delivery error
+		if res.Delivery != nil {
+			delivery = outputFailure("displaying the command's output", res.Delivery, false)
+		}
+		if !inv.options.JSON {
+			derr, serr := renderRunDisplay(w, svc, mode, res, ringOut, ringErr)
+			if serr != nil {
+				w.Diagnostic("note: could not display the replayed output: " + serr.Error())
+			}
+			if delivery == nil {
+				delivery = derr
+			}
+		}
+		return failure(err, delivery)
 	}
 
 	// The inline cache diagnosis is presentation, not correctness: a failure to build
@@ -587,16 +603,23 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 		if err := w.JSON("run", runView(res, mode, diag)); err != nil {
 			return genericErrorf("%v", err)
 		}
+		// An undelivered run document is an awa failure, never the child's exit; the
+		// completed run is named on stderr instead of in a document that did not arrive.
+		if werr := w.Err(); werr != nil {
+			return failure(nil, outputFailure("writing the run document", werr, w.Wrote()))
+		}
 		return &commandExit{code: res.ExitCode}
 	}
 
-	switch res.Status {
-	case runcache.CacheHit:
-		if err := renderHitDisplay(w, svc, mode, res); err != nil {
-			return classifyRunError(err)
-		}
-	default:
-		renderMissDisplay(w, mode, res, ringOut, ringErr)
+	delivery, serr := renderRunDisplay(w, svc, mode, res, ringOut, ringErr)
+	switch {
+	case serr != nil:
+		// A stored output that could not be read keeps its own classification (a
+		// corrupt store is 5); an undelivered display beside it is added, not
+		// substituted. The replay did not complete, so it is not named as done.
+		return classifyWithDelivery(serr, delivery, "", classifyRunError)
+	case delivery != nil:
+		return failure(nil, delivery)
 	}
 	emitRunFooter(w, res, diag)
 	return &commandExit{code: res.ExitCode}
@@ -869,7 +892,11 @@ func reuseToken(res apprun.Result) string {
 // the whole stderr. A miss streams the two concurrently, so cross-stream
 // interleaving is not preserved on a hit; preserving it would need a multiplexed,
 // timestamped capture.
-func replayRun(svc *apprun.Service, id runcache.RunID, stdout, stderr io.Writer) error {
+//
+// The destinations are Deliveries, so a failed write is kept on them rather than
+// confused with a store read failure; stderr is still replayed after stdout could
+// not be delivered, since it is output the user asked for and can still receive.
+func replayRun(svc *apprun.Service, id runcache.RunID, stdout, stderr *output.Delivery) error {
 	so, err := svc.OpenStdout(id)
 	if err != nil {
 		return err
@@ -880,10 +907,10 @@ func replayRun(svc *apprun.Service, id runcache.RunID, stdout, stderr io.Writer)
 		return err
 	}
 	defer func() { _ = se.Close() }()
-	if _, err := io.Copy(stdout, so); err != nil {
+	if _, err := io.Copy(stdout, so); err != nil && stdout.Err() == nil {
 		return err
 	}
-	if _, err := io.Copy(stderr, se); err != nil {
+	if _, err := io.Copy(stderr, se); err != nil && stderr.Err() == nil {
 		return err
 	}
 	return nil
@@ -903,13 +930,41 @@ const (
 // remains the authority.
 var builtinInterestingPattern = regexp.MustCompile(`(?i)(passed|failed|\berror\b|\bwarning\b|panic|fatal|build succeeded)`)
 
+// renderRunDisplay renders the requested display of a run that was selected from
+// the cache or whose command started — completed or not — whether the invocation
+// then succeeds or fails. The display owners are the ordinary ones: a hit replays
+// through the stored-output path, and a miss draws on its live rings (full output
+// already streamed, none stays silent), never on a record that may not exist.
+// Nothing is shown for a command that never started.
+//
+// The child's bytes it writes — replayed streams, tail lines, summary excerpts —
+// are output the user asked for, so a failed or short write is returned as the
+// delivery failure; the labels around them are diagnostics and stay best-effort.
+// source is a failure to read a hit's stored output, kept apart so the caller can
+// classify it as the storage failure it is. Either may be set, or both.
+func renderRunDisplay(w *output.Writer, svc *apprun.Service, mode inspect.DisplayMode, res apprun.Result, ringOut, ringErr *inspect.LineRing) (delivery, source error) {
+	out, errOut := output.NewDelivery(w.Stdout()), output.NewDelivery(w.Stderr())
+	switch {
+	case res.Status == runcache.CacheHit && !res.RunID.IsZero():
+		source = renderHitDisplay(w, out, errOut, svc, mode, res)
+	case !res.Execution.StartedAt.IsZero():
+		renderMissDisplay(w, out, errOut, mode, ringOut, ringErr)
+	}
+	for _, d := range []*output.Delivery{out, errOut} {
+		if d.Err() != nil {
+			return outputFailure("displaying the command's output", d.Err(), false), source
+		}
+	}
+	return nil, source
+}
+
 // renderHitDisplay renders a cache hit's stored output according to the display
 // mode. Full replays both payloads verbatim; none prints nothing; tail and
 // summary read bounded views from the store so a large log is never loaded whole.
-func renderHitDisplay(w *output.Writer, svc *apprun.Service, mode inspect.DisplayMode, res apprun.Result) error {
+func renderHitDisplay(w *output.Writer, out, errOut *output.Delivery, svc *apprun.Service, mode inspect.DisplayMode, res apprun.Result) error {
 	switch mode.Kind() {
 	case inspect.DisplayFull:
-		if err := replayRun(svc, res.RunID, w.Stdout(), w.Stderr()); err != nil {
+		if err := replayRun(svc, res.RunID, out, errOut); err != nil {
 			return err
 		}
 	case inspect.DisplayNone:
@@ -923,8 +978,8 @@ func renderHitDisplay(w *output.Writer, svc *apprun.Service, mode inspect.Displa
 		if err != nil {
 			return err
 		}
-		emitTail(w, "stdout", w.Stdout(), outLines, outOv)
-		emitTail(w, "stderr", w.Stderr(), errLines, errOv)
+		emitTail(w, "stdout", out, outLines, outOv)
+		emitTail(w, "stderr", errOut, errLines, errOv)
 	case inspect.DisplaySummary:
 		limit, err := inspect.NewTailLimit(summaryRetainLines)
 		if err != nil {
@@ -938,48 +993,32 @@ func renderHitDisplay(w *output.Writer, svc *apprun.Service, mode inspect.Displa
 		if err != nil {
 			return err
 		}
-		renderSummary(w, outPool, errPool)
+		renderSummary(w, errOut, outPool, errPool)
 	}
 	return nil
-}
-
-// renderReleaseFailedRunDisplay shows the requested display of a run that completed
-// — executed, or selected from the cache — but whose lock release then failed. Only
-// a release-only failure qualifies; an operation's own failure keeps its existing
-// presentation, which shows no display. The display owners are the ordinary ones, so a miss draws on its live rings
-// (full output already streamed, none stays silent) and a hit replays through the
-// stored-output path. A display failure is reported as a note and never replaces the
-// release failure the command exits with.
-func renderReleaseFailedRunDisplay(w *output.Writer, svc *apprun.Service, mode inspect.DisplayMode, res apprun.Result, err error, ringOut, ringErr *inspect.LineRing) {
-	released, primary := lockrelease.Split(err)
-	if len(released) == 0 || primary != nil {
-		return
-	}
-	switch {
-	case res.Status == runcache.CacheHit && !res.RunID.IsZero():
-		if derr := renderHitDisplay(w, svc, mode, res); derr != nil {
-			w.Diagnostic("note: could not display the replayed output: " + derr.Error())
-		}
-	case !res.Execution.StartedAt.IsZero():
-		renderMissDisplay(w, mode, res, ringOut, ringErr)
-	}
 }
 
 // runLocks lets a test wrap the run presence lock; production uses it unchanged.
 var runLocks = func(l apprun.LockAcquirer) apprun.LockAcquirer { return l }
 
+// runStores lets a test wrap the run store; production uses it unchanged.
+var runStores = func(s runcache.Store) runcache.Store { return s }
+
+// runRunners lets a test wrap the process runner; production uses it unchanged.
+var runRunners = func(r runcache.Runner) runcache.Runner { return r }
+
 // renderMissDisplay renders a freshly executed run's output. Full output already
 // streamed live, so full/none print nothing more here; tail and summary draw from
 // the in-memory rings the live stream filled.
-func renderMissDisplay(w *output.Writer, mode inspect.DisplayMode, res apprun.Result, ringOut, ringErr *inspect.LineRing) {
+func renderMissDisplay(w *output.Writer, out, errOut *output.Delivery, mode inspect.DisplayMode, ringOut, ringErr *inspect.LineRing) {
 	switch mode.Kind() {
 	case inspect.DisplayFull, inspect.DisplayNone:
 		// Full already streamed; none stayed silent.
 	case inspect.DisplayTail:
-		emitTail(w, "stdout", w.Stdout(), ringOut.Lines(), ringOut.Overflowed())
-		emitTail(w, "stderr", w.Stderr(), ringErr.Lines(), ringErr.Overflowed())
+		emitTail(w, "stdout", out, ringOut.Lines(), ringOut.Overflowed())
+		emitTail(w, "stderr", errOut, ringErr.Lines(), ringErr.Overflowed())
 	case inspect.DisplaySummary:
-		renderSummary(w, ringOut.Lines(), ringErr.Lines())
+		renderSummary(w, errOut, ringOut.Lines(), ringErr.Lines())
 	}
 }
 
@@ -995,8 +1034,9 @@ func tailStored(open streamOpener, id runcache.RunID, limit inspect.TailLimit) (
 }
 
 // emitTail prints a labeled tail: the header (and overflow note) goes to stderr as
-// a diagnostic so a piped stdout receives only the tail bytes themselves.
-func emitTail(w *output.Writer, label string, dst io.Writer, lines []string, overflow bool) {
+// a diagnostic so a piped stdout receives only the tail bytes themselves. The lines
+// go to dst, which keeps a failed write; once it has failed the rest are refused.
+func emitTail(w *output.Writer, label string, dst *output.Delivery, lines []string, overflow bool) {
 	if len(lines) == 0 {
 		w.Diagnostic(fmt.Sprintf("%s: (no output)", label))
 		return
@@ -1007,7 +1047,9 @@ func emitTail(w *output.Writer, label string, dst io.Writer, lines []string, ove
 	}
 	w.Diagnostic(fmt.Sprintf("last %d line(s) of %s%s:", len(lines), label, note))
 	for _, l := range lines {
-		_, _ = io.WriteString(dst, l+"\n")
+		if _, err := io.WriteString(dst, l+"\n"); err != nil {
+			return
+		}
 	}
 }
 
@@ -1016,22 +1058,23 @@ func emitTail(w *output.Writer, label string, dst io.Writer, lines []string, ove
 // --display summary; the run's identity, exit, duration, inspect command, and any
 // capture-limit truncation are carried once by the footer (emitRunFooter), so this
 // view does not repeat them. It is a terminal convenience: machine consumers should
-// use --json or "run show".
-func renderSummary(w *output.Writer, outPool, errPool []string) {
+// use --json or "run show". The excerpt lines are the child's output and go to
+// excerpts, which keeps a failed write; the labels are diagnostics.
+func renderSummary(w *output.Writer, excerpts *output.Delivery, outPool, errPool []string) {
 	// A display header, distinct from the footer's "awa run:" state line: it explains
 	// why the terminal output is bounded. Each excerpt below carries its own "not a
 	// complete log" caveat, so this line does not repeat it. Capture-limit truncation
 	// is reported authoritatively (per stream, with byte counts) by the footer's
 	// truncation banner, so it is not repeated here either.
 	w.Diagnostic("summary view: full output hidden; excerpt below")
-	emitExcerpt(w, "stdout", outPool)
-	emitExcerpt(w, "stderr", errPool)
+	emitExcerpt(w, excerpts, "stdout", outPool)
+	emitExcerpt(w, excerpts, "stderr", errPool)
 }
 
 // emitExcerpt prints a small bounded excerpt of one stream for the summary view,
 // preferring lines that match the built-in interesting patterns and otherwise
 // falling back to the last lines. It is always labeled as an excerpt.
-func emitExcerpt(w *output.Writer, label string, pool []string) {
+func emitExcerpt(w *output.Writer, excerpts *output.Delivery, label string, pool []string) {
 	if len(pool) == 0 {
 		return
 	}
@@ -1050,7 +1093,9 @@ func emitExcerpt(w *output.Writer, label string, pool []string) {
 	}
 	w.Diagnostic(fmt.Sprintf("  %s (%s lines, excerpt — not a complete log):", label, kind))
 	for _, l := range excerpt {
-		w.Diagnostic("    " + l)
+		if _, err := io.WriteString(excerpts, "    "+l+"\n"); err != nil {
+			return
+		}
 	}
 }
 
@@ -1253,8 +1298,8 @@ func buildRunService(ctx context.Context, layout paths.Layout, cfg domainconfig.
 	proc := process.New()
 	svc := apprun.New(apprun.Deps{
 		Scanner:        scn,
-		Store:          runstore.New(layout, hasher),
-		Runner:         proc,
+		Store:          runStores(runstore.New(layout, hasher)),
+		Runner:         runRunners(proc),
 		Prober:         proc,
 		Grants:         probegrants.New(hasher),
 		Resolver:       proc,
@@ -1424,18 +1469,50 @@ func envNameText(name string) string { return commandText([]string{name}) }
 
 // runCompleted states what a run had done when it returned with a failure, empty
 // when nothing was: the stored record it replayed or wrote, and the command's own
-// exit, which the record keeps whatever awa exits with.
-func runCompleted(res apprun.Result) string {
+// exit or signal, which the record keeps whatever awa exits with. operationFailed
+// reports that the run's own operation failed rather than only a release or output
+// delivery after it: a run without a confirmed record then says recording did not
+// complete — an allocated id is not a stored run, and a failed publication need not
+// have left nothing behind — while only a run that never meant to record (capture
+// disabled) says that nothing was recorded. A command that started without an
+// established outcome says only that. It names facts the Result carries, never ones
+// read back from the error.
+func runCompleted(res apprun.Result, operationFailed bool) string {
 	switch {
 	case res.RunID.IsZero() && res.Execution.StartedAt.IsZero():
 		return ""
-	case res.RunID.IsZero():
-		return fmt.Sprintf("the command ran and exited %d; nothing was recorded", res.ExitCode)
-	case res.Status == runcache.CacheHit:
+	case res.Status == runcache.CacheHit && !res.RunID.IsZero():
 		return fmt.Sprintf("run %s was replayed from the cache with its recorded exit %d", res.RunID, res.ExitCode)
-	default:
-		return fmt.Sprintf("the command ran and exited %d; run %s was recorded", res.ExitCode, res.RunID)
+	case res.Execution.OutcomeUnavailable:
+		// Only the start is known: no exit, completion or record is claimed.
+		return "the command started, but its exit and completion are unknown; no run record is confirmed"
 	}
+	facts := []string{"the command ran and " + exitPhrase(res.Execution.Exit, res.ExitCode)}
+	if res.Execution.Mutation.Changed() {
+		facts = append(facts, "it changed observed project state")
+	}
+	switch {
+	case !res.RunID.IsZero():
+		recorded := fmt.Sprintf("run %s was recorded", res.RunID)
+		if o := res.Execution.Output; o != nil && (o.Stdout.Truncated || o.Stderr.Truncated) {
+			recorded += " with truncated output"
+		}
+		facts = append(facts, recorded)
+	case operationFailed:
+		facts = append(facts, "recording did not complete, so no run record is confirmed")
+	default:
+		facts = append(facts, "nothing was recorded")
+	}
+	return strings.Join(facts, "; ")
+}
+
+// exitPhrase states how the command's process ended: its exit code, or the signal
+// that terminated it with the signal-derived code awa reports for it.
+func exitPhrase(e runcache.ExitStatus, code int) string {
+	if e.Kind == runcache.ExitSignaled {
+		return fmt.Sprintf("was terminated by signal %s (exit %d)", e.Signal, code)
+	}
+	return fmt.Sprintf("exited %d", code)
 }
 
 func classifyRunError(err error) error {

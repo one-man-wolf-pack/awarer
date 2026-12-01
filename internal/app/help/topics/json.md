@@ -48,8 +48,10 @@ occasionally believes a truncated document:
    complete document.
 3. **Treat a `partial output:` line on stderr as fatal for the document.** It
    means the report failed part-way through.
-4. **Never salvage a partial document.** Discard stdout and re-run; do not
-   reconstruct the missing tail or parse the fragment that arrived.
+4. **Never salvage a partial document.** Discard stdout; do not reconstruct
+   the missing tail or parse the fragment that arrived. Before re-running a
+   command with side effects (`run`, `checkpoint`, `restore --apply`), read
+   stderr: it names the work that already completed.
 
 Streaming surfaces such as `awa changes --json` and `awa diff --json` emit their
 entries incrementally, so a mid-stream failure leaves the document deliberately

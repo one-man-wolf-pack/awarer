@@ -85,7 +85,7 @@ func TestRunReleaseFailureReportsTheChildOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	miss := apprun.Result{Status: runcache.CacheMiss, RunID: id, ExitCode: 3, Recorded: true}
-	got := classifyWithRelease(lockrelease.Join(nil, errors.New("busy")), runCompleted(miss), classifyRunError)
+	got := classifyWithRelease(lockrelease.Join(nil, errors.New("busy")), runCompleted(miss, false), classifyRunError)
 	var coded *codedError
 	if !errors.As(got, &coded) || coded.Code() != ExitGenericError {
 		t.Fatalf("run release failure = %v, want exit 1", got)
@@ -96,14 +96,14 @@ func TestRunReleaseFailureReportsTheChildOutcome(t *testing.T) {
 		}
 	}
 	hit := apprun.Result{Status: runcache.CacheHit, RunID: id, ExitCode: 0, Recorded: true}
-	if s := runCompleted(hit); !strings.Contains(s, "replayed") || !strings.Contains(s, id.String()) {
+	if s := runCompleted(hit, false); !strings.Contains(s, "replayed") || !strings.Contains(s, id.String()) {
 		t.Errorf("hit completion %q, want the replayed run", s)
 	}
 	unrecorded := apprun.Result{Status: runcache.CacheMiss, ExitCode: 2, Execution: apprun.Execution{StartedAt: time.Now()}}
-	if s := runCompleted(unrecorded); !strings.Contains(s, "exited 2") || !strings.Contains(s, "nothing was recorded") {
+	if s := runCompleted(unrecorded, false); !strings.Contains(s, "exited 2") || !strings.Contains(s, "nothing was recorded") {
 		t.Errorf("unrecorded completion %q", s)
 	}
-	if s := runCompleted(apprun.Result{}); s != "" {
+	if s := runCompleted(apprun.Result{}, false); s != "" {
 		t.Errorf("a run that never started reports %q, want nothing", s)
 	}
 }

@@ -105,14 +105,32 @@ func runRestore(w *output.Writer, inv invocation) error {
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
+	what := "writing the restore report"
 	if inv.options.JSON {
 		if err := emitRestoreJSON(w, res); err != nil {
 			return err
 		}
+		what = "writing the restore document"
 	} else {
 		renderRestore(w, res, td)
 	}
+	// An undelivered report changes nothing the restore did: the applied or partial
+	// change and its recovery observation are named with the failure, and an outcome
+	// that was itself a failure keeps its exit and its own message.
+	if werr := w.Err(); werr != nil {
+		return classifyRestoreDelivery(res, outputFailure(what, werr, w.Wrote()))
+	}
 	return restoreOutcomeExit(res.Result)
+}
+
+// classifyRestoreDelivery classifies a restore whose report could not be delivered.
+// The outcome's own failure — a partial, refused or conflicted restore — keeps its
+// exit and message, and what the restore changed is named, so the failed delivery
+// neither replaces those facts nor reads as a rollback.
+func classifyRestoreDelivery(res apprestore.Result, delivery error) error {
+	return classifyWithDelivery(restoreOutcomeExit(res.Result), delivery, restoreCompleted(res), func(err error) error {
+		return err
+	})
 }
 
 // parseRestoreArgs parses the restore-local arguments: at most one source

@@ -40,8 +40,14 @@ type fakeRunner struct {
 	stderr   string
 	exit     runcache.ExitStatus
 	startErr bool
-	clock    *fakeClock
-	gotEnv   []string // env of the most recent Run
+	// outcomeUnavailable makes Run start and write its output, then report that the
+	// wait established no outcome, with only the start known.
+	outcomeUnavailable bool
+	// echoStderrFailure makes Run report its stderr sink's write failure as the wait
+	// error of a process that exited normally, as os/exec reports a failed copy.
+	echoStderrFailure bool
+	clock             *fakeClock
+	gotEnv            []string // env of the most recent Run
 	// onRun, when set, runs after output is written and before the result is
 	// returned, so a test can simulate a side-effecting command that mutates project
 	// state (a formatter/fixer) between the pre-run and post-run mutation scans.
@@ -55,12 +61,19 @@ func (f *fakeRunner) Run(_ context.Context, spec runcache.RunSpec) (runcache.Run
 		return runcache.RunResult{}, fmt.Errorf("%w: boom", runcache.ErrStartFailed)
 	}
 	_, _ = io.WriteString(spec.Stdout, f.stdout)
-	_, _ = io.WriteString(spec.Stderr, f.stderr)
+	_, stderrErr := io.WriteString(spec.Stderr, f.stderr)
 	if f.onRun != nil {
 		f.onRun()
 	}
 	now := f.clock.Now()
-	return runcache.RunResult{Exit: f.exit, StartedAt: now, FinishedAt: now.Add(time.Millisecond)}, nil
+	if f.outcomeUnavailable {
+		return runcache.RunResult{StartedAt: now}, fmt.Errorf("%w: waiting for command: wait failed", runcache.ErrOutcomeUnavailable)
+	}
+	res := runcache.RunResult{Exit: f.exit, StartedAt: now, FinishedAt: now.Add(time.Millisecond)}
+	if f.echoStderrFailure && stderrErr != nil {
+		return res, fmt.Errorf("waiting for command: %w", stderrErr)
+	}
+	return res, nil
 }
 
 // fakeResolver records the environment it was asked to resolve under, so a test can

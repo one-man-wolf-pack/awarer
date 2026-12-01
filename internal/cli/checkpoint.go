@@ -137,13 +137,13 @@ func runCheckpoint(w *output.Writer, inv invocation) error {
 		CommandCwd: cwd,
 		Message:    message,
 	})
+	// A published checkpoint stays published whatever fails after it: its id is
+	// reported with the failure, and no JSON document claims success.
+	completed := ""
+	if !res.Header.ID.IsZero() {
+		completed = "checkpoint " + res.Header.ID.String() + " was published"
+	}
 	if err != nil {
-		// A checkpoint published before its lock failed to release is still published:
-		// its id is reported with the failure, and no JSON document claims success.
-		completed := ""
-		if !res.Header.ID.IsZero() {
-			completed = "checkpoint " + res.Header.ID.String() + " was published"
-		}
 		return classifyWithRelease(err, completed, classifyCheckpointError)
 	}
 
@@ -151,10 +151,20 @@ func runCheckpoint(w *output.Writer, inv invocation) error {
 		w.Diagnostic("warning: " + res.GitWarning)
 	}
 
+	what := "writing the checkpoint report"
 	if inv.options.JSON {
-		return w.JSON("checkpoint", checkpointViewOf(res))
+		if err := w.JSON("checkpoint", checkpointViewOf(res)); err != nil {
+			return err
+		}
+		what = "writing the checkpoint document"
+	} else {
+		renderCheckpoint(w, res)
 	}
-	renderCheckpoint(w, res)
+	// An undelivered report does not unpublish the checkpoint: name it, so the failure
+	// is not read as one to retry by creating another.
+	if werr := w.Err(); werr != nil {
+		return classifyWithDelivery(nil, outputFailure(what, werr, w.Wrote()), completed, classifyCheckpointError)
+	}
 	return nil
 }
 
