@@ -44,7 +44,8 @@ func New() *Runner { return &Runner{} }
 // Run starts the command, streams its output to the spec's sinks, waits for it to
 // finish, and reports its exit status and timing. A start failure is returned as
 // runcache.ErrStartFailed; a process that runs and exits — with any code, or
-// killed by a signal — is reported as a RunResult, not an error.
+// killed by a signal — is reported as a RunResult, not an error. A wait failure
+// after the start keeps what was established (see waitResult).
 func (r *Runner) Run(ctx context.Context, spec runcache.RunSpec) (runcache.RunResult, error) {
 	if len(spec.Argv) == 0 {
 		return runcache.RunResult{}, fmt.Errorf("process: empty argv")
@@ -104,29 +105,34 @@ func (r *Runner) Run(ctx context.Context, spec runcache.RunSpec) (runcache.RunRe
 	waitErr := cmd.Wait()
 	finished := time.Now().Round(0)
 
-	exit, err := exitStatus(waitErr)
-	if err != nil {
-		return runcache.RunResult{}, err
-	}
-	return runcache.RunResult{Exit: exit, StartedAt: started, FinishedAt: finished}, nil
+	return waitResult(started, finished, cmd.ProcessState, waitErr)
 }
 
-// exitStatus maps the error from cmd.Wait into an ExitStatus. A nil error is a
-// clean exit; an *exec.ExitError carries the code and, on a signaled process, the
-// signal; any other error is an awa-side wait failure rather than a command
-// result.
-func exitStatus(waitErr error) (runcache.ExitStatus, error) {
-	if waitErr == nil {
-		return runcache.ExitStatus{Kind: runcache.ExitNormal, Code: 0}, nil
+// waitResult builds a started process's result from what its wait established. The
+// process may have been reaped even when Wait reports an error: a failed output copy
+// or context watch is reported only after the child exited, so its actual outcome is
+// known and returned with that error, and a late awa failure never erases a completed
+// execution. Without a process state the start is still known but the outcome is
+// not: that is ErrOutcomeUnavailable with only StartedAt, never a guessed exit,
+// finish time or duration.
+func waitResult(started, finished time.Time, state *os.ProcessState, waitErr error) (runcache.RunResult, error) {
+	if state == nil {
+		return runcache.RunResult{StartedAt: started}, fmt.Errorf("%w: waiting for command: %w", runcache.ErrOutcomeUnavailable, waitErr)
 	}
-	ee, ok := asExitError(waitErr)
-	if !ok {
-		return runcache.ExitStatus{}, fmt.Errorf("waiting for command: %w", waitErr)
+	res := runcache.RunResult{Exit: exitStatus(state), StartedAt: started, FinishedAt: finished}
+	if _, isExit := asExitError(waitErr); waitErr != nil && !isExit {
+		return res, fmt.Errorf("waiting for command: %w", waitErr)
 	}
-	if name, code, signaled := signalInfo(ee); signaled {
-		return runcache.ExitStatus{Kind: runcache.ExitSignaled, Code: code, Signal: name}, nil
+	return res, nil
+}
+
+// exitStatus maps a reaped process's state into an ExitStatus: its code and, on a
+// signaled process, the signal.
+func exitStatus(state *os.ProcessState) runcache.ExitStatus {
+	if name, code, signaled := signalInfo(state); signaled {
+		return runcache.ExitStatus{Kind: runcache.ExitSignaled, Code: code, Signal: name}
 	}
-	return runcache.ExitStatus{Kind: runcache.ExitNormal, Code: ee.ExitCode()}, nil
+	return runcache.ExitStatus{Kind: runcache.ExitNormal, Code: state.ExitCode()}
 }
 
 // Resolve locates the command's executable and returns its path and a stat

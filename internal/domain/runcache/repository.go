@@ -17,6 +17,13 @@ import (
 // of a RunResult and the run is never cached.
 var ErrStartFailed = errors.New("command failed to start")
 
+// ErrOutcomeUnavailable marks a process that started but whose outcome the OS wait
+// could not establish: it ran, or is running, yet its exit, finish time and duration
+// are unknown. A Runner returns it with a RunResult that carries only StartedAt, so
+// the known start is not lost and no outcome is invented. Such a run cannot be
+// recorded or reused.
+var ErrOutcomeUnavailable = errors.New("the command started but its outcome is unavailable")
+
 // RunSpec describes one process execution. Path is the resolved executable when
 // known (empty lets the runner resolve Argv[0]); Argv is the exact argument
 // vector. Stdout and Stderr are the sinks the runner streams to concurrently, so
@@ -41,7 +48,12 @@ type RunResult struct {
 
 // Runner executes a command and streams its output. A failure to start the
 // process is returned as an error satisfying errors.Is(err, ErrStartFailed),
-// never a RunResult, because a start failure is an awa execution failure.
+// never a RunResult, because a start failure is an awa execution failure. Any
+// other error comes after a successful start and is returned with what the run
+// established: a process the OS wait reported on keeps its actual RunResult (a
+// failed output copy, for example), and one it could not report on is
+// ErrOutcomeUnavailable with only StartedAt set. A zero RunResult with an error
+// means the process never started.
 type Runner interface {
 	Run(ctx context.Context, spec RunSpec) (RunResult, error)
 }

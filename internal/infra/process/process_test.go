@@ -184,3 +184,41 @@ func TestResolveAnchorsRelativePathAtDir(t *testing.T) {
 		t.Error("mytool should not resolve from a directory without bin/mytool")
 	}
 }
+
+// failingSink rejects every write, like a destination that broke.
+type failingSink struct{}
+
+var errSinkBroken = errors.New("sink broken")
+
+func (failingSink) Write([]byte) (int, error) { return 0, errSinkBroken }
+
+// TestCopyFailureKeepsTheReapedOutcome: when the output copy fails but the process
+// still exits on its own, the error is returned together with the process's actual
+// exit and window — a wait error is not proof that nothing ran.
+func TestCopyFailureKeepsTheReapedOutcome(t *testing.T) {
+	res, err := run(t, runcache.RunSpec{
+		Argv:   []string{"/bin/sh", "-c", "echo out; exit 0"},
+		Stdout: failingSink{},
+		Stderr: &bytes.Buffer{},
+	})
+	if !errors.Is(err, errSinkBroken) {
+		t.Fatalf("err = %v, want the copy failure", err)
+	}
+	if res.StartedAt.IsZero() || res.FinishedAt.Before(res.StartedAt) {
+		t.Errorf("window = %v..%v, want the reaped process's", res.StartedAt, res.FinishedAt)
+	}
+	if res.Exit.Kind != runcache.ExitNormal || res.Exit.Code != 0 {
+		t.Errorf("exit = %+v, want the process's normal 0", res.Exit)
+	}
+
+	// A non-zero exit is the process's own result: os/exec reports it in place of the
+	// copy failure, which the caller observes at its own sink instead.
+	res, err = run(t, runcache.RunSpec{
+		Argv:   []string{"/bin/sh", "-c", "echo out; exit 7"},
+		Stdout: failingSink{},
+		Stderr: &bytes.Buffer{},
+	})
+	if err != nil || res.Exit.Code != 7 {
+		t.Errorf("exit 7 with a broken sink = %+v, %v; want the process's 7", res.Exit, err)
+	}
+}

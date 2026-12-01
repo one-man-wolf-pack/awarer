@@ -53,10 +53,13 @@ func (r *Runner) Probe(ctx context.Context, spec runcache.ProbeSpec) runcache.Pr
 	case pctx.Err() != nil, errors.Is(waitErr, exec.ErrWaitDelay):
 		return fail(runcache.FactTimedOut)
 	}
-	exit, err := exitStatus(waitErr)
-	switch {
-	case err != nil:
+	// A wait failure other than the process's own exit (such as a failed output read)
+	// leaves the probe's output unproven, whatever the process returned.
+	if _, isExit := asExitError(waitErr); (waitErr != nil && !isExit) || cmd.ProcessState == nil {
 		return fail(runcache.FactReadFailed)
+	}
+	exit := exitStatus(cmd.ProcessState)
+	switch {
 	case exit.Kind == runcache.ExitSignaled:
 		return fail(runcache.FactSignaled)
 	case exit.Code != 0:
