@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 )
@@ -175,5 +176,96 @@ func TestStreamSeparation(t *testing.T) {
 	}
 	if got := errBuf.String(); got != "note\nawa: boom\n" {
 		t.Errorf("stderr = %q, want %q", got, "note\nawa: boom\n")
+	}
+}
+
+// shortWriter accepts at most n bytes of each write and reports no error, the
+// io.Writer contract violation a short write is.
+type shortWriter struct {
+	n   int
+	got bytes.Buffer
+}
+
+func (s *shortWriter) Write(p []byte) (int, error) {
+	if len(p) > s.n {
+		p = p[:s.n]
+	}
+	s.got.Write(p)
+	return len(p), nil
+}
+
+// halfWriter writes half of the first payload, then fails: a stream that broke after
+// the document had started.
+type halfWriter struct{ got bytes.Buffer }
+
+func (h *halfWriter) Write(p []byte) (int, error) {
+	if h.got.Len() > 0 {
+		return 0, io.ErrClosedPipe
+	}
+	h.got.Write(p[:len(p)/2])
+	return len(p) / 2, io.ErrClosedPipe
+}
+
+// TestShortPayloadWriteIsRetainedAsAnError: a write that accepts fewer bytes than
+// given without an error is a lost payload, not a success, and Wrote distinguishes a
+// partial stdout from an untouched one.
+func TestShortPayloadWriteIsRetainedAsAnError(t *testing.T) {
+	sw := &shortWriter{n: 3}
+	w := New(sw, io.Discard)
+	w.Line("hello")
+	if !errors.Is(w.Err(), io.ErrShortWrite) {
+		t.Fatalf("Err = %v, want io.ErrShortWrite", w.Err())
+	}
+	if !w.Wrote() || sw.got.String() != "hel" {
+		t.Errorf("Wrote = %v, written %q; want the partial bytes recorded", w.Wrote(), sw.got.String())
+	}
+	w.Raw([]byte("more"))
+	if sw.got.String() != "hel" {
+		t.Errorf("a write after the failure reached stdout: %q", sw.got.String())
+	}
+
+	untouched := New(failWriter{}, io.Discard)
+	if err := untouched.JSON("x", 1); err != nil {
+		t.Fatal(err)
+	}
+	if untouched.Err() == nil || untouched.Wrote() {
+		t.Errorf("failed-before-first-byte: Err = %v, Wrote = %v; want an error and nothing written", untouched.Err(), untouched.Wrote())
+	}
+
+	hw := &halfWriter{}
+	partial := New(hw, io.Discard)
+	if err := partial.JSON("x", map[string]int{"a": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(partial.Err(), io.ErrClosedPipe) || !partial.Wrote() {
+		t.Errorf("partial document: Err = %v, Wrote = %v; want the failure and a started stdout", partial.Err(), partial.Wrote())
+	}
+}
+
+// TestDeliveryKeepsTheFirstFailure: a Delivery reports a failed or short write, keeps
+// the first one, and refuses later writes without touching the destination again.
+func TestDeliveryKeepsTheFirstFailure(t *testing.T) {
+	var ok bytes.Buffer
+	d := NewDelivery(&ok)
+	if _, err := io.WriteString(d, "fine\n"); err != nil || d.Err() != nil || ok.String() != "fine\n" {
+		t.Fatalf("clean delivery: err %v, Err %v, got %q", err, d.Err(), ok.String())
+	}
+
+	sw := &shortWriter{n: 2}
+	short := NewDelivery(sw)
+	if _, err := io.WriteString(short, "abcd"); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short write returned %v, want io.ErrShortWrite", err)
+	}
+	if _, err := io.WriteString(short, "efgh"); !errors.Is(err, io.ErrShortWrite) || sw.got.String() != "ab" {
+		t.Errorf("after failure: err %v, destination %q; want the first failure and no further bytes", err, sw.got.String())
+	}
+	if !errors.Is(short.Err(), io.ErrShortWrite) {
+		t.Errorf("Err = %v", short.Err())
+	}
+
+	failed := NewDelivery(failWriter{})
+	_, _ = io.WriteString(failed, "x")
+	if !errors.Is(failed.Err(), io.ErrClosedPipe) {
+		t.Errorf("Err = %v, want the destination's error", failed.Err())
 	}
 }

@@ -39,6 +39,9 @@ type Writer struct {
 	out  io.Writer
 	err  io.Writer
 	werr error
+	// wrote records that some payload byte reached stdout, so a failure can tell an
+	// empty stdout from a partial one.
+	wrote bool
 }
 
 // New returns a Writer that sends payload to out and diagnostics to err.
@@ -64,9 +67,8 @@ func (w *Writer) Raw(p []byte) {
 	if w.werr != nil {
 		return
 	}
-	if _, err := w.out.Write(p); err != nil {
-		w.werr = err
-	}
+	n, err := w.out.Write(p)
+	w.record(n, len(p), err)
 }
 
 // write sends s to stdout, retaining the first error. Once a write has failed,
@@ -76,9 +78,30 @@ func (w *Writer) write(s string) {
 	if w.werr != nil {
 		return
 	}
-	if _, err := io.WriteString(w.out, s); err != nil {
+	n, err := io.WriteString(w.out, s)
+	w.record(n, len(s), err)
+}
+
+// record notes the outcome of one stdout write of want bytes. A write that
+// accepted fewer bytes without an error is a short write: the payload is
+// incomplete, so it is retained as io.ErrShortWrite rather than lost.
+func (w *Writer) record(n, want int, err error) {
+	if n > 0 {
+		w.wrote = true
+	}
+	if err == nil && n < want {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
 		w.werr = err
 	}
+}
+
+// Wrote reports whether any payload byte reached stdout. With a failed write it
+// distinguishes the two honest failure shapes: nothing written, so stdout is
+// empty, or a partial payload a consumer must discard.
+func (w *Writer) Wrote() bool {
+	return w.wrote
 }
 
 // Err reports the first error encountered while writing payload to stdout, or
@@ -94,7 +117,8 @@ func (w *Writer) Err() error {
 // Line/Linef/Raw/JSON (stdout) and Diagnostic/Error (stderr); these are the
 // escape hatch for streaming, and they honor the streams passed to New so output
 // never leaks to the process globals. Writes here are not tracked by Err; a
-// streaming caller surfaces its own copy error instead.
+// streaming caller surfaces its own copy error instead, for example through a
+// Delivery wrapped around the stream.
 func (w *Writer) Stdout() io.Writer { return w.out }
 func (w *Writer) Stderr() io.Writer { return w.err }
 
@@ -301,4 +325,41 @@ func (a *JSONArrayWriter) Add(v any) {
 	}
 	a.wrote = true
 	a.o.w.write("\n" + a.indent + string(b))
+}
+
+// Delivery wraps one destination a command streams payload bytes to outside the
+// Writer's tracked stdout — a replayed or tailed child stream, which may go to
+// stderr — so a failed or short write is observed rather than silently dropped. It
+// retains the first failure; later writes are refused with that same error, so a
+// broken destination is reported once and stops costing work. Diagnostics are not
+// payload and stay best-effort on the Writer.
+type Delivery struct {
+	dst io.Writer
+	err error
+}
+
+// NewDelivery returns a Delivery writing to dst.
+func NewDelivery(dst io.Writer) *Delivery {
+	return &Delivery{dst: dst}
+}
+
+// Write writes p to the destination, retaining the first failure. A write that
+// accepted fewer bytes than given without an error is io.ErrShortWrite.
+func (d *Delivery) Write(p []byte) (int, error) {
+	if d.err != nil {
+		return 0, d.err
+	}
+	n, err := d.dst.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		d.err = err
+	}
+	return n, err
+}
+
+// Err reports the first failed or short write, or nil.
+func (d *Delivery) Err() error {
+	return d.err
 }
