@@ -327,6 +327,9 @@ type RunEntry struct {
 	Before       *Observation
 	After        *Observation
 	PostRunFacts []ExternalFact
+	// RecordEffectOmissions are the directories this explicit recording left out of
+	// its effect observation; empty for every other run.
+	RecordEffectOmissions RecordEffectOmissions
 }
 
 // maxExitCode returns the largest exit code a process on the given platform can
@@ -393,6 +396,9 @@ func (e RunEntry) Validate() error {
 		return err
 	}
 	if err := e.validateFacts(); err != nil {
+		return err
+	}
+	if err := e.validateRecordOmissions(); err != nil {
 		return err
 	}
 	if err := e.validateObservations(); err != nil {

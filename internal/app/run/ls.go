@@ -262,6 +262,9 @@ func (s *Service) nearCandidate(entry runcache.RunEntry, a lsAssessment, reason 
 		}
 		origin = reasonFromComparison
 	}
+	if reducedEffectObservation(entry) {
+		cand.setReasonOnly()
+	}
 	cand.attachEffect(a.effectReport, origin)
 	return cand
 }

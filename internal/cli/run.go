@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,7 @@ var runCmdHelp = commandHelp{
 	flags: []flagHelp{
 		{"--display <mode>", "terminal display: full|summary|tail:<n>|none", "full"},
 		{"--record", "execute and record evidence, never a reusable hit", ""},
+		{"--record-skip-effect-dir <path>", "with --record: skip this exact directory's effect observation (repeatable; inputs unchanged)", ""},
 		{"--refresh", "ignore any cache hit and write a fresh entry", ""},
 		{"--no-cache", "do not read or write the cache", ""},
 		{"--no-cache-failures", "do not cache a failing command", ""},
@@ -292,6 +294,9 @@ type runFlags struct {
 	// normalized once by effectiveStdin; it is never keyed or stored.
 	stdinNull bool
 	record    bool
+	// recordSkipEffectDirs are the literal --record-skip-effect-dir operands, in order.
+	// They are run-only and valid only with an explicit --record.
+	recordSkipEffectDirs []string
 	// display is the per-invocation terminal display mode (--display). It defaults
 	// to full and never affects capture, the cache key, or the exit code.
 	display inspect.DisplayMode
@@ -331,6 +336,14 @@ func parseRunFlags(args []string) (runFlags, int, error) {
 				return runFlags{}, 0, err
 			}
 			f.record = true
+			continue
+		}
+		if name == "--record-skip-effect-dir" {
+			v, err := requireValue(name, value, hasValue, args, &i)
+			if err != nil {
+				return runFlags{}, 0, err
+			}
+			f.recordSkipEffectDirs = append(f.recordSkipEffectDirs, v)
 			continue
 		}
 		handled, err := applyRunFlag(&f, name, value, hasValue, args, &i)
@@ -470,6 +483,11 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 	if flags.record && flags.refresh {
 		return usageErrorf("--record and --refresh cannot be combined")
 	}
+	// An effect omission is safe only because an explicit recording never reads or
+	// publishes a reusable entry; no other non-reusable mode substitutes for it.
+	if len(flags.recordSkipEffectDirs) > 0 && !flags.record {
+		return usageErrorf("--record-skip-effect-dir requires --record: only an explicit recording may omit effect observation")
+	}
 	if err := validateStdinFlags(flags); err != nil {
 		return err
 	}
@@ -496,6 +514,10 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 	}
 
 	overrides, err := resolveScopeOverrides(layout.Root(), cwd, flags)
+	if err != nil {
+		return err
+	}
+	skipEffectDirs, err := resolveRecordSkipEffectDirs(layout.Root(), cwd, flags.recordSkipEffectDirs)
 	if err != nil {
 		return err
 	}
@@ -547,6 +569,8 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 		Scope:      overrides,
 		StdinMode:  stdinMode,
 		TTYAllowed: ttyAllowed,
+
+		RecordEffectOmissions: skipEffectDirs,
 		Policy: apprun.Policy{
 			Refresh:            flags.refresh,
 			NoCache:            flags.noCache,
@@ -665,6 +689,9 @@ func emitRunFooter(w *output.Writer, res apprun.Result, diag apprun.RunInlineDia
 		if line := identityFactsLine(v, res.Execution.PostRunFacts, res.Status == runcache.CacheHit, res.Execution.ProbeAuthorization); line != "" {
 			w.Diagnostic("facts: " + line)
 		}
+	}
+	if o := res.Execution.RecordEffectOmissions; !o.Empty() {
+		w.Diagnostic("omitted: " + recordOmissionLine(o.Dirs))
 	}
 	emitTruncationBanner(w, res.Execution.Output)
 	for _, line := range observationLimitLines(res, summaryReason(sum, res.Reuse), res.EffectDiagnosis != nil) {
@@ -799,8 +826,8 @@ func prePostCompareRef(idToken string) string {
 
 // emitCacheDiagnosis appends the bounded inline cache diagnosis to the footer: for a
 // clean miss (one that became reusable or was left uncached) with a nearest previous
-// run, it names that run, why it is not reusable, a bounded changed-input sample, at
-// most one advisory hint, and one follow-up: `run ls --near`, or, for a deliberately
+// run, it names that run, why it is not reusable, its recorded effect omission if any, a
+// bounded changed-input sample, at most one advisory hint, and one follow-up: `run ls --near`, or, for a deliberately
 // recorded nearest run, the `run show` command that reads its output.
 //
 // It stays quiet where it would only repeat what the footer already said: a hit needs
@@ -829,6 +856,9 @@ func emitCacheDiagnosis(w *output.Writer, res apprun.Result, sum apprun.RunExecu
 	// same rootless candidates they do, rather than paraphrasing the reason above.
 	if detail := effectDetail(n.Effect); detail != "" {
 		w.Diagnostic("  effect: " + detail)
+	}
+	if o := n.Entry.RecordEffectOmissions; !o.Empty() {
+		w.Diagnostic("  recorded omission: " + recordOmissionLine(o.Dirs))
 	}
 	if n.Changed != nil && len(n.Changed.Paths()) > 0 {
 		w.Diagnostic("  changed inputs: " + changedInputsLabel(n.Changed))
@@ -1206,6 +1236,32 @@ func resolveScopeOverrides(rootAbs, cwd string, flags runFlags) (apprun.ScopeOve
 		ov.Exclude = append(ov.Exclude, rel)
 	}
 	return ov, nil
+}
+
+// resolveRecordSkipEffectDirs converts each literal --record-skip-effect-dir operand
+// from the invocation cwd (never the child's --cwd) to a normalized project-relative
+// directory, refusing an escape, the project root, and any path the named-validation
+// directory rules reject (protected .git/.awa components included). Equivalent
+// operands collapse to one. Nothing is resolved on disk: selection is by virtual path,
+// so a not-yet-created directory can be named and no symlink is expanded.
+func resolveRecordSkipEffectDirs(rootAbs, cwd string, operands []string) ([]string, error) {
+	var out []string
+	for _, op := range operands {
+		rel, err := projectRelPath(rootAbs, cwd, op)
+		if err != nil {
+			return nil, usageErrorf("--record-skip-effect-dir %q is outside the project root", op)
+		}
+		if rel == "." {
+			return nil, usageErrorf("--record-skip-effect-dir %q selects the project root: name a directory below it", op)
+		}
+		if problem := domainconfig.ValidationDirProblem(rel); problem != "" {
+			return nil, usageErrorf("--record-skip-effect-dir %q: %s", op, problem)
+		}
+		if !slices.Contains(out, rel) {
+			out = append(out, rel)
+		}
+	}
+	return out, nil
 }
 
 // projectRelPath resolves arg (relative to cwd, or absolute) to a clean
@@ -1623,6 +1679,9 @@ type runDoc struct {
 	// generated-output state changed or could not be observed. It is the same object a
 	// near-miss candidate carries; effectdiag.go owns the shape.
 	Effect *effectDiagnosisDoc `json:"effect,omitempty"`
+	// RecordEffectOmissions is present only for an explicit recording that omitted
+	// directories from its effect observation.
+	RecordEffectOmissions *recordEffectOmissionsDoc `json:"record_effect_omissions,omitempty"`
 }
 
 func runView(res apprun.Result, mode inspect.DisplayMode, diag apprun.RunInlineDiagnosis) runDoc {
@@ -1677,6 +1736,8 @@ func runView(res apprun.Result, mode inspect.DisplayMode, diag apprun.RunInlineD
 		Outputs:     outputs,
 		Diagnostics: perfDiagnosticsView(res.Performance),
 		Effect:      effectDiagnosisView(res.EffectDiagnosis, res.Execution.KeyInput.Command.Argv),
+
+		RecordEffectOmissions: recordEffectOmissionsView(e.RecordEffectOmissions),
 	}
 }
 

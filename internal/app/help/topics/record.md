@@ -57,6 +57,45 @@ behavior, and files outside the project root are all outside the evidence.
 It does not keep the bytes of input files either: the before/after states record
 their hashes, which show what was present, not what the command read.
 
+## Skipping generated directories in a recorded build
+
+An artifact-producing build can spend much of its observation time walking its
+own output. With `--record`, name exact directories whose watched-output
+observation this recording skips:
+
+```text
+awa run --record --record-skip-effect-dir build/gen -- <build command>
+```
+
+The option is repeatable and needs explicit `--record`; `--no-cache` or
+`--refresh` does not substitute. Each operand is a literal directory resolved
+from the directory you invoke awa in (not the child's `--cwd`), confined to the
+project, never the root or a `.git`/`.awa` path, and never a pattern or basename.
+It may name a directory that does not exist yet. Only a real directory at that
+path is skipped: a file or symlink there is observed as usual, and no link is
+followed.
+
+The skipped subtree is pruned from watched-output (effect) discovery and from the
+before/after effect comparison, including inside an enclosing watched root;
+everything else in those roots is observed as usual. It is effect-only: input
+scope, scanning, and the before/after input states are unchanged, so it promises
+no faster input scan. Exclude generated inputs with ordinary input policy (`[run]
+extra_excludes`, `--exclude`). A validation policy keeps its own waivers and
+replay meaning; the two are recorded and shown separately.
+
+The run still executes and records normally and is never a cache hit or a replay
+source; a later ordinary run observes the directory again. The footer, `awa run
+show`, `awa run explain`, `awa run ls --near`, `awa status` and the nearest-run
+diagnosis show the skipped set as an `omitted:` / `recorded omission:` line from
+the record itself, whatever the config says today. As a candidate such a record
+keeps its `record-only` reason and is never compared, scored or matched against
+current watched state; the recording itself gets no nearest-run diagnosis. JSON
+documents (`run`, `run show`, `run log`/`ls` rows, near-miss and explain
+candidates) carry `record_effect_omissions` with `recording` (`record-only`),
+`scope` (`effect-only`) and the full `dirs` list, separate from
+`inputs.validation`; it is absent for every other run. awa claims nothing about
+the skipped directories: not observed, not unchanged, not absent.
+
 ## Evidence of what changed
 
 The observed before/after states are addressable — for every stored run, not only

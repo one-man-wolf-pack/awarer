@@ -186,3 +186,50 @@ func TestWaiverBelowANestedDirectoryLeavesItsAncestorsAggregateOut(t *testing.T)
 		t.Error("an ancestor replaced by a file went unobserved")
 	}
 }
+
+// A directory that is not itself a watched root is pruned before discovery descends:
+// its entries never reach the discovery budget. This is the discovery-work witness for
+// record-only effect omissions, which reach Discover through the same waived list.
+func TestOmittedNonRootDirectoryIsNotWalkedByDiscovery(t *testing.T) {
+	root := t.TempDir()
+	fill(t, filepath.Join(root, "out-of-tree", "gen"), 60)
+	mustWrite(t, filepath.Join(root, "out-of-tree", "gen2", "dist", "x"), "x")
+
+	w := newWalkerLimited(t, 100, 1000, 40)
+	if _, err := w.Discover(root, []string{"dist"}, nil); err == nil {
+		t.Fatal("the unpruned fixture must exceed the discovery budget, or this test proves nothing")
+	}
+	got, err := w.Discover(root, []string{"dist"}, []string{"out-of-tree/gen"})
+	if err != nil {
+		t.Fatalf("Discover with out-of-tree/gen omitted: %v", err)
+	}
+	if idx := byPath(got); len(idx) != 1 || idx["out-of-tree/gen2/dist"].Path == "" {
+		t.Fatalf("roots = %v, want the similarly named sibling's root still discovered", idx)
+	}
+}
+
+// Selection is by directory node: a file or symlink at the omitted path keeps its
+// ordinary leaf handling and is never followed.
+func TestOmissionOfAFileOrSymlinkPathKeepsItObserved(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "build", "gen"), "a file, not a directory")
+	mustWrite(t, filepath.Join(root, "elsewhere", "f"), "x")
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(root, "build", "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := newWalker(t)
+	omitted := []string{"build/gen", "build/link"}
+	plain, err := w.Discover(root, []string{"build"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.Discover(root, []string{"build"}, omitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].SubHash != plain[0].SubHash || got[0].Entries != plain[0].Entries {
+		t.Fatalf("omitting non-directory nodes changed the observation: %+v vs %+v", got, plain)
+	}
+}

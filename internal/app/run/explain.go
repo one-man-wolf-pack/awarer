@@ -422,8 +422,9 @@ func (s *Service) explainStored(ctx context.Context, base Request, id runcache.R
 	cmp := cand.Comparison
 	if unassessed {
 		// Without the current facts the comparison proves only the differences it found;
-		// it is neither the full delta nor a closeness to rank.
-		if cmp.Equal() {
+		// it is neither the full delta nor a closeness to rank. A reduced recording was
+		// never compared, so its recorded verdict is not such a comparison result.
+		if cmp.Equal() && !reducedEffectObservation(stored) {
 			cand.Reason = ""
 		}
 		cand.setReasonOnly()

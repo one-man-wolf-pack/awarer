@@ -804,6 +804,9 @@ func renderStatusNearest(w *output.Writer, runs reviewRunsDoc, label string) {
 	if detail := effectDetail(runs.nearestEffect); detail != "" {
 		w.Linef("  effect:    %s", detail)
 	}
+	if o := n.RecordEffectOmissions; o != nil {
+		w.Linef("  omitted:   %s", recordOmissionLine(o.Dirs))
+	}
 	if runs.nearestHistory != "" {
 		w.Linef("  history:   %s", runs.nearestHistory)
 	}

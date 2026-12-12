@@ -1,9 +1,11 @@
 package run
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 
 	"awarer/internal/domain/config"
 	"awarer/internal/domain/runcache"
@@ -85,4 +87,33 @@ func waivedDirs(v *runcache.ValidationScope) []string {
 		return nil
 	}
 	return v.UnobservedDirs
+}
+
+// ErrRecordOmissionWithoutRecord refuses effect omissions on any invocation that is
+// not an explicit recording: only --record can narrow effect observation, because only
+// it guarantees the reduced observation never reads or publishes a reusable entry.
+var ErrRecordOmissionWithoutRecord = errors.New("record-only effect omissions require an explicit --record execution")
+
+// recordOmissions resolves the invocation's recording-only effect omissions once.
+// They never join the validation scope: the caller composes them with the validation
+// waivers only at the effect boundary.
+func recordOmissions(req Request) (runcache.RecordEffectOmissions, error) {
+	if len(req.RecordEffectOmissions) == 0 {
+		return runcache.RecordEffectOmissions{}, nil
+	}
+	if !req.Policy.Record {
+		return runcache.RecordEffectOmissions{}, ErrRecordOmissionWithoutRecord
+	}
+	return runcache.NewRecordEffectOmissions(req.RecordEffectOmissions)
+}
+
+// unionDirs is the sorted, duplicate-free union of two directory lists, nil when both
+// are empty so an ordinary run passes the effect observer exactly what it did before.
+func unionDirs(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	out := append(slices.Clone(a), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }

@@ -305,8 +305,8 @@ func renderLsHuman(w *output.Writer, res apprun.LsResult, all, near bool, comman
 
 // nearLines renders one near-miss candidate: a header line naming the run and why it
 // is not reusable, then — for an effect-state miss whose root was observed — one compact
-// watched-state detail, and — for an input-tree-differs miss — a bounded changed-path
-// sample and any advisory hints. Near misses are visually indented under the section and
+// watched-state detail, for a recording with effect omissions its recorded omission, and
+// — for an input-tree-differs miss — a bounded changed-path sample and any advisory hints. Near misses are visually indented under the section and
 // always carry their not-reusable reason, so they can never read as a cache hit.
 func nearLines(c apprun.RunReuseCandidate, td domainconfig.TimeDisplay, now time.Time) []string {
 	en := c.Entry
@@ -321,6 +321,9 @@ func nearLines(c apprun.RunReuseCandidate, td domainconfig.TimeDisplay, now time
 	}
 	if detail := effectDetail(c.Effect); detail != "" {
 		lines = append(lines, "    effect: "+detail)
+	}
+	if o := en.RecordEffectOmissions; !o.Empty() {
+		lines = append(lines, "    recorded omission: "+recordOmissionLine(o.Dirs))
 	}
 	if c.Changed != nil {
 		lines = append(lines, changedSampleLines(*c.Changed)...)
@@ -1021,6 +1024,9 @@ func renderShowMeta(w *output.Writer, e runcache.RunEntry, td domainconfig.TimeD
 			w.Linef("facts:     %s", line)
 		}
 	}
+	if o := e.RecordEffectOmissions; !o.Empty() {
+		w.Linef("omitted:   %s", recordOmissionLine(o.Dirs))
+	}
 	w.Linef("stdout:    %s", streamSummary(e.Stdout))
 	w.Linef("stderr:    %s", streamSummary(e.Stderr))
 	if e.Skipped.Count > 0 {
@@ -1087,6 +1093,8 @@ type logEntryDoc struct {
 	// populated and the metadata fields are left empty.
 	Corrupt    bool                 `json:"corrupt,omitempty"`
 	Validation *validationPolicyDoc `json:"validation,omitempty"`
+
+	RecordEffectOmissions *recordEffectOmissionsDoc `json:"record_effect_omissions,omitempty"`
 }
 
 func logDocs(entries []apprun.LogEntry) []logEntryDoc {
@@ -1113,6 +1121,8 @@ func logDocs(entries []apprun.LogEntry) []logEntryDoc {
 			Truncated:   e.Stdout.Truncated || e.Stderr.Truncated,
 			Healthy:     le.Healthy,
 			Validation:  validationPolicyView(e.KeyInput.Validation, e.PostRunFacts),
+
+			RecordEffectOmissions: recordEffectOmissionsView(e.RecordEffectOmissions),
 		})
 	}
 	return out
@@ -1141,6 +1151,8 @@ type lsEntryDoc struct {
 	// (false), and reason ("corrupt") are populated.
 	Corrupt    bool                 `json:"corrupt,omitempty"`
 	Validation *validationPolicyDoc `json:"validation,omitempty"`
+
+	RecordEffectOmissions *recordEffectOmissionsDoc `json:"record_effect_omissions,omitempty"`
 }
 
 // lsListDoc is the single object shape of "run ls --json", for both the plain listing
@@ -1263,6 +1275,8 @@ func lsDocs(entries []apprun.LsEntry) []lsEntryDoc {
 			Reason:     string(e.Reusability.Reason()),
 			Truncated:  en.Stdout.Truncated || en.Stderr.Truncated,
 			Validation: validationPolicyView(en.KeyInput.Validation, en.PostRunFacts),
+
+			RecordEffectOmissions: recordEffectOmissionsView(en.RecordEffectOmissions),
 		})
 	}
 	return out

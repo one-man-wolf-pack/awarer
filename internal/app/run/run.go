@@ -133,6 +133,11 @@ type Request struct {
 	StdinMode      runcache.StdinMode
 	TTYAllowed     bool
 	Policy         Policy
+	// RecordEffectOmissions are normalized project-relative directories this explicit
+	// recording leaves out of effect-root discovery and both effect observations. They
+	// require Policy.Record and narrow nothing else: input scope, scanning, coverage and
+	// validation waivers are unaffected.
+	RecordEffectOmissions []string
 	// Stdout and Stderr receive the command's output: live on a miss, replayed on
 	// a hit. The CLI passes the real terminal streams in human mode and io.Discard
 	// in JSON mode, so command bytes never pollute awa's JSON stdout.
@@ -280,6 +285,10 @@ type Execution struct {
 	// which is honest where a zero summary would falsely read as "empty".
 	Output       *Output
 	PostRunFacts []runcache.ExternalFact
+	// RecordEffectOmissions are the directories this execution's effect observation
+	// omitted by explicit record-only choice; empty otherwise and for a replayed hit's
+	// current invocation (a hit is never a recording).
+	RecordEffectOmissions runcache.RecordEffectOmissions
 	// ProbeAuthorization is this invocation's pre-run grant check. It is not
 	// persisted: a stored run keeps only its facts, so its zero value means unknown.
 	ProbeAuthorization runcache.ProbeAuthorization
@@ -341,6 +350,8 @@ func executionFromEntry(entry runcache.RunEntry) Execution {
 		Decision:   entry.Decision,
 		Skipped:    entry.Skipped,
 		Output:     &Output{Stdout: summarizeStream(entry.Stdout), Stderr: summarizeStream(entry.Stderr)},
+
+		RecordEffectOmissions: entry.RecordEffectOmissions,
 	}
 }
 
@@ -489,6 +500,8 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 				OutcomeUnavailable: true,
 				Skipped:            kc.Skipped,
 				ProbeAuthorization: kc.Authorization,
+
+				RecordEffectOmissions: kc.RecordOmissions,
 			},
 			Delivery:     displayErr(liveOut, liveErr),
 			effectReport: kc.EffectReport,
@@ -515,6 +528,8 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 				FinishedAt:         runRes.FinishedAt,
 				Skipped:            kc.Skipped,
 				ProbeAuthorization: kc.Authorization,
+
+				RecordEffectOmissions: kc.RecordOmissions,
 			},
 			Delivery:     delivery,
 			effectReport: kc.EffectReport,
@@ -572,7 +587,7 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 	// cannot have those effects replayed, so its result must not become a hit. The
 	// post-run report feeds the latency diagnostic too, so a command that itself created
 	// a huge root is explained, not just marked non-reusable.
-	effect, effectPost := s.observeEffectMutation(req, kc.EffectPre, kc.EffScope.Waived)
+	effect, effectPost := s.observeEffectMutation(req, kc.EffectPre, kc.EffectOmitted)
 
 	// A recorded run is durable history whenever output was captured, even when it is
 	// not reusable; a reusable cache pointer is published only when the run was
@@ -604,7 +619,8 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 		Output:       output,
 		PostRunFacts: postFacts,
 
-		ProbeAuthorization: kc.Authorization,
+		RecordEffectOmissions: kc.RecordOmissions,
+		ProbeAuthorization:    kc.Authorization,
 	}
 
 	res := Result{
@@ -650,6 +666,8 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 		Mutation:     mutation,
 		EffectGuard:  effect,
 		PostRunFacts: postFacts,
+
+		RecordEffectOmissions: kc.RecordOmissions,
 	}
 	afterFrontier, _, _ := afterScan.Coverage().Frontier()
 	obs := runcache.RunObservations{
@@ -752,6 +770,15 @@ type keyContext struct {
 	// Diagnostics hold no acquirer, so they cannot execute a probe; a run's acquirer
 	// checks the grant again at every phase before it starts one.
 	acquire factAcquirer
+
+	// EffectOmitted is the one directory set both effect observations prune: the
+	// matched validation policy's waived directories plus this recording's effect-only
+	// omissions. Only the effect boundary composes the two; EffScope.Waived stays the
+	// validation set alone, so the input scan receives no new waiver.
+	EffectOmitted []string
+	// RecordOmissions is the recording-only part of EffectOmitted, kept separately so
+	// it is persisted and disclosed under its own meaning.
+	RecordOmissions runcache.RecordEffectOmissions
 }
 
 // BeforeManifest is the re-openable pre-run scan manifest a recorded run persists as
@@ -803,6 +830,11 @@ func (s *Service) buildKeyContext(ctx context.Context, req Request, persistIndex
 	if err := effScope.Validate(); err != nil {
 		return keyContext{}, err
 	}
+	omissions, err := recordOmissions(req)
+	if err != nil {
+		return keyContext{}, err
+	}
+	effectOmitted := unionDirs(effScope.Waived, omissions.Dirs)
 
 	// The child runs with a sanitized environment: the built-in baseline plus the
 	// configured allowlist plus the selected command's required names plus awa's fixed
@@ -887,7 +919,7 @@ func (s *Service) buildKeyContext(ctx context.Context, req Request, persistIndex
 	// build/dist/node_modules) computes a different key and misses instead of falsely
 	// hitting. It is computed here, before Compute, so the lookup and the publish path
 	// key over exactly the same effect identity.
-	effectPre, effectReport, err := s.observeEffect(req, effScope.Waived)
+	effectPre, effectReport, err := s.observeEffect(req, effectOmitted)
 	if err != nil {
 		return keyContext{}, err
 	}
@@ -919,6 +951,9 @@ func (s *Service) buildKeyContext(ctx context.Context, req Request, persistIndex
 		Authorization: auth,
 		Requirement:   requirement,
 		acquire:       acquire,
+
+		EffectOmitted:   effectOmitted,
+		RecordOmissions: omissions,
 	}, nil
 }
 

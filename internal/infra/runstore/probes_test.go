@@ -60,15 +60,15 @@ func TestProbedRunRoundTripsWithoutProbeOutput(t *testing.T) {
 		t.Fatalf("Lookup = %v %v", ok, err)
 	}
 	meta := readFile(t, metaPathOf(t, layout.RunsDir(), entry.ID))
-	if strings.Contains(meta, probeSentinel) || !strings.Contains(meta, `"schema_version": 4`) {
-		t.Fatalf("metadata leaks probe output or is not schema 4:\n%s", meta)
+	if strings.Contains(meta, probeSentinel) || !strings.Contains(meta, `"schema_version": 5`) {
+		t.Fatalf("metadata leaks probe output or is not schema 5:\n%s", meta)
 	}
 }
 
 func TestProbedRecordsRejectTampering(t *testing.T) {
 	cases := map[string]func(string) string{
 		"a predecessor generation cannot carry probes": func(d string) string {
-			return strings.Replace(d, `"schema_version": 4`, `"schema_version": 3`, 1)
+			return strings.Replace(d, `"schema_version": 5`, `"schema_version": 3`, 1)
 		},
 		"an unknown fact status": func(d string) string {
 			return strings.Replace(d, `"status": "acquired"`, `"status": "maybe"`, 1)

@@ -130,9 +130,10 @@ func NewWithLimits(hasher hashing.Hasher, maxPerRoot, maxTotal, maxDiscovery int
 // be read safely, a matched directory exceeds the entry budget, the tree holds more
 // matching directories than the bound, or the discovery traversal exceeds its budget.
 //
-// waived lists exact project-relative directories a selected validation policy leaves
-// unobserved. Neither discovery nor an enclosing root's observation reads below one,
-// so its size, readability, and contents cannot reach the signature or a budget.
+// waived lists exact project-relative directories left unobserved: a selected
+// validation policy's waivers and an explicit recording's effect-only omissions, which
+// the caller composes. Neither discovery nor an enclosing root's observation reads below
+// one, so its size, readability, and contents cannot reach the signature or a budget.
 func (w *Walker) Discover(project string, selectors, waived []string) ([]effectobserve.DiscoveredRoot, error) {
 	dc := &discovery{
 		w:         w,

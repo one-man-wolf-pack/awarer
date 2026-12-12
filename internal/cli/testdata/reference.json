@@ -280,6 +280,14 @@
         },
         {
           "spellings": [
+            "--record-skip-effect-dir"
+          ],
+          "desc": "with --record: skip this exact directory's effect observation (repeatable; inputs unchanged)",
+          "takes_value": true,
+          "value": "<path>"
+        },
+        {
+          "spellings": [
             "--refresh"
           ],
           "desc": "ignore any cache hit and write a fresh entry",

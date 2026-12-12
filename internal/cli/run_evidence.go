@@ -127,6 +127,9 @@ type evidenceDoc struct {
 	// records it could not read. Its absence means the returned run really is the
 	// newest stored one.
 	SkippedLatest *skippedLatestDoc `json:"skipped_latest,omitempty"`
+	// RecordEffectOmissions is the record's own effect-only omission set, present only
+	// for a recording that made one; it is never derived from current configuration.
+	RecordEffectOmissions *recordEffectOmissionsDoc `json:"record_effect_omissions,omitempty"`
 }
 
 // evidenceDocOf projects the run-evidence aggregate into the awa-evidence/v1 wire
@@ -169,6 +172,7 @@ func evidenceDocOf(ev runevidence.Evidence, stdoutIntegrity, stderrIntegrity run
 			Stdout: evStreamDocOf(e.Stdout, ev.Stdout(), stdoutIntegrity),
 			Stderr: evStreamDocOf(e.Stderr, ev.Stderr(), stderrIntegrity),
 		},
+		RecordEffectOmissions: recordEffectOmissionsView(e.RecordEffectOmissions),
 	}
 }
 

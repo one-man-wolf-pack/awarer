@@ -177,6 +177,8 @@ type nearMissDoc struct {
 	// consumer decodes an effect diagnosis identically wherever it appears.
 	Effect     *effectDiagnosisDoc  `json:"effect,omitempty"`
 	Validation *validationPolicyDoc `json:"validation,omitempty"`
+
+	RecordEffectOmissions *recordEffectOmissionsDoc `json:"record_effect_omissions,omitempty"`
 }
 
 // nearMissView converts a near-miss candidate into its JSON shape.
@@ -201,6 +203,8 @@ func nearMissView(c apprun.RunReuseCandidate) nearMissDoc {
 		// disturbing watched output.
 		Effect:     effectDiagnosisView(c.Effect, e.KeyInput.Command.Argv),
 		Validation: validationPolicyView(e.KeyInput.Validation, e.PostRunFacts),
+
+		RecordEffectOmissions: recordEffectOmissionsView(e.RecordEffectOmissions),
 	}
 }
 
@@ -254,8 +258,9 @@ func runDiagnosisSuggestions(res apprun.Result, diag apprun.RunInlineDiagnosis) 
 		return out
 	}
 
+	// An intentional recording with effect omissions is not a cache miss to diagnose.
 	argv := res.Execution.KeyInput.Command.Argv
-	if len(argv) > 0 {
+	if len(argv) > 0 && res.Execution.RecordEffectOmissions.Empty() {
 		out = append(out, reviewNextDoc{
 			Kind:    "run-explain",
 			Reason:  "cache-miss",

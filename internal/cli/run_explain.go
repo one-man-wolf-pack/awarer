@@ -433,6 +433,9 @@ func renderExplain(w *output.Writer, res apprun.ExplainResult, requirementOrigin
 		if v := c.Entry.KeyInput.Validation; v != nil {
 			w.Linef("recorded policy: %s", validationPolicyLine(v))
 		}
+		if o := c.Entry.RecordEffectOmissions; !o.Empty() {
+			w.Linef("recorded omission: %s", recordOmissionLine(o.Dirs))
+		}
 		// The effect detail, the changed-path sample, and the advisory hints are the same
 		// review facts run ls --near shows; explain already carries them for the reasons
 		// that can have them, so render them here too rather than discard the work.

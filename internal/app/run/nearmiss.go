@@ -110,10 +110,23 @@ func (c *RunReuseCandidate) attachEffect(report runcache.EffectReport, origin re
 // explain and ls --near cannot drift. Health and the changed-path sample are filled
 // later, only for the bounded set actually returned.
 func newCandidate(entry runcache.RunEntry, current runcache.KeyInput) RunReuseCandidate {
+	if reducedEffectObservation(entry) {
+		c := RunReuseCandidate{Entry: entry, Reason: entry.Reuse.Reason()}
+		c.setReasonOnly()
+		return c
+	}
 	cmp := runcache.CompareKeyInputs(entry.KeyInput, current)
 	c := RunReuseCandidate{Entry: entry, Reason: runcache.ReasonFromDiffCode(cmp.PrimaryReason())}
 	c.setComparison(cmp)
 	return c
+}
+
+// reducedEffectObservation reports a recording whose effect signature omitted
+// directories. That signature is not comparable with any current one, whether the two
+// happen to agree or differ, so the candidate keeps only its recorded verdict: no
+// comparison, score, rank by closeness, or effect root.
+func reducedEffectObservation(entry runcache.RunEntry) bool {
+	return !entry.RecordEffectOmissions.Empty()
 }
 
 // No score category represents identity facts, so a candidate with a changed fact gets
@@ -201,6 +214,11 @@ func sortCandidates(cands []RunReuseCandidate) {
 	sort.SliceStable(cands, func(i, j int) bool {
 		if bi, bj := rankBucket(cands[i]), rankBucket(cands[j]); bi != bj {
 			return bi < bj
+		}
+		// An uncomputed comparison proves no closeness, so its empty difference set must
+		// not rank as "every category matched".
+		if ui, uj := cands[i].uncomputed, cands[j].uncomputed; ui != uj {
+			return uj
 		}
 		ci := cands[i].Comparison.Codes()
 		cj := cands[j].Comparison.Codes()

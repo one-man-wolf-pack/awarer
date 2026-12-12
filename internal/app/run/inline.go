@@ -49,8 +49,10 @@ func (d RunInlineDiagnosis) Available() bool { return d.Nearest != nil }
 // ttl is the run TTL from the invocation's effective config, so the nearest
 // candidate's freshness is judged by the same rule the hit path uses.
 func (s *Service) DiagnoseRun(ctx context.Context, res Result, ttl config.Duration) (RunInlineDiagnosis, error) {
-	// A hit replayed a reusable entry; there is nothing to explain.
-	if res.Status == runcache.CacheHit {
+	// A hit replayed a reusable entry; there is nothing to explain. A recording that
+	// omitted effect directories is intentional history whose effect identity no other
+	// run shares, so it has no cross-run cache comparison either.
+	if res.Status == runcache.CacheHit || !res.Execution.RecordEffectOmissions.Empty() {
 		return RunInlineDiagnosis{}, nil
 	}
 

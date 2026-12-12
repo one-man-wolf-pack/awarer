@@ -49,12 +49,18 @@ func decodeStrict(data []byte, v any) error {
 }
 
 // metaSchemaVersion is the run metadata document version this build writes. It also
-// reads frontierMetaSchemaVersion and legacyMetaSchemaVersion; a document declaring
+// reads every published predecessor named below; a document declaring
 // any other version is incompatible (ErrIncompatibleEntry) and is never decoded,
 // migrated, or guessed. The store owns this boundary and names the versions in the
 // error text, so a doctor or gc diagnostic can report which record is unreadable
 // without any consumer restating a number that moves.
-const metaSchemaVersion = 4
+const metaSchemaVersion = 5
+
+// probesMetaSchemaVersion is the predecessor that introduced identity probes; it
+// differs from the current generation only in never carrying record-only effect
+// omissions. Its strict readers reject that field as unknown, so the current
+// generation is identified as new rather than presented as a valid predecessor.
+const probesMetaSchemaVersion = 4
 
 // validationMetaSchemaVersion is the predecessor that introduced validation policies;
 // it differs from the current generation only in never carrying identity probes.
@@ -97,6 +103,17 @@ type metaDoc struct {
 	EffectGuard   string          `json:"effect_guard"`
 	Observations  observationsDoc `json:"observations"`
 	PostRunFacts  []factDoc       `json:"post_run_external_facts,omitempty"`
+	// RecordEffectOmissions is present only on an explicit recording that omitted
+	// directories from its effect observation. It is not key input: it is the record's
+	// own historical limit, never restored into a current assessment.
+	RecordEffectOmissions *recordEffectOmissionsDoc `json:"record_effect_omissions,omitempty"`
+}
+
+// recordEffectOmissionsDoc persists the effect-only, record-only directory set. Its
+// meaning is fixed by the field itself; the directories are exact project-relative
+// paths, sorted and unique.
+type recordEffectOmissionsDoc struct {
+	Dirs []string `json:"dirs"`
 }
 
 // factDoc deliberately has no output field: probe stdout and stderr are never stored.
@@ -264,6 +281,9 @@ func encodeMeta(e runcache.RunEntry) ([]byte, error) {
 	if e.PostRunFacts != nil {
 		doc.PostRunFacts = encodeFacts(e.PostRunFacts)
 	}
+	if !e.RecordEffectOmissions.Empty() {
+		doc.RecordEffectOmissions = &recordEffectOmissionsDoc{Dirs: append([]string(nil), e.RecordEffectOmissions.Dirs...)}
+	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encoding run %s: %w", e.ID, err)
@@ -403,7 +423,7 @@ func decodeMeta(data []byte) (runcache.RunEntry, error) {
 		return runcache.RunEntry{}, fmt.Errorf("decoding run: no schema_version")
 	}
 	v := *probe.SchemaVersion
-	if v != metaSchemaVersion && v != validationMetaSchemaVersion && v != frontierMetaSchemaVersion && v != legacyMetaSchemaVersion {
+	if v != metaSchemaVersion && v != probesMetaSchemaVersion && v != validationMetaSchemaVersion && v != frontierMetaSchemaVersion && v != legacyMetaSchemaVersion {
 		return runcache.RunEntry{}, fmt.Errorf("%w: schema version %d, want %d",
 			runcache.ErrIncompatibleEntry, v, metaSchemaVersion)
 	}
@@ -423,7 +443,10 @@ func decodeMeta(data []byte) (runcache.RunEntry, error) {
 	if v < validationMetaSchemaVersion && entry.KeyInput.Validation != nil {
 		return runcache.RunEntry{}, fmt.Errorf("decoding run: schema %d carries no validation policy", v)
 	}
-	if v < metaSchemaVersion && (entry.PostRunFacts != nil || (entry.KeyInput.Validation != nil && len(entry.KeyInput.Validation.Probes) > 0)) {
+	if v < metaSchemaVersion && !entry.RecordEffectOmissions.Empty() {
+		return runcache.RunEntry{}, fmt.Errorf("decoding run: schema %d carries no record-only effect omissions", v)
+	}
+	if v < probesMetaSchemaVersion && (entry.PostRunFacts != nil || (entry.KeyInput.Validation != nil && len(entry.KeyInput.Validation.Probes) > 0)) {
 		return runcache.RunEntry{}, fmt.Errorf("decoding run: schema %d carries no identity probes", v)
 	}
 	return entry, nil
@@ -481,6 +504,12 @@ func decodeCurrentMeta(data []byte) (runcache.RunEntry, error) {
 			return runcache.RunEntry{}, fmt.Errorf("post-run external facts: %w", err)
 		}
 		entry.PostRunFacts = post
+	}
+	if d := doc.RecordEffectOmissions; d != nil {
+		if len(d.Dirs) == 0 {
+			return runcache.RunEntry{}, fmt.Errorf("run %s records an empty record-only effect omission set", doc.ID)
+		}
+		entry.RecordEffectOmissions = runcache.RecordEffectOmissions{Dirs: append([]string(nil), d.Dirs...)}
 	}
 	// Every stored record is a real execution, so it always observed pre-run state and
 	// — unless that post-run scan failed — post-run state too. RunEntry.Validate owns
