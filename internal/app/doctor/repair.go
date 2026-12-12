@@ -11,6 +11,7 @@ import (
 	"awarer/internal/domain/paths"
 	"awarer/internal/infra/checkpointjson"
 	"awarer/internal/infra/fsx"
+	"awarer/internal/infra/lockfile"
 	"awarer/internal/infra/projfs"
 	"awarer/internal/infra/sqliteindex"
 )
@@ -28,7 +29,10 @@ import (
 // A checkpoint remnant is the exception to acting on the recorded finding: a publisher
 // may have committed since the unlocked diagnosis, so the repository decides again
 // under the lock the caller holds and the finding is rewritten to what it saw.
-func (s *Service) repair(ctx context.Context, layout paths.Layout, rep *report) error {
+//
+// collectorHeld reports that the caller holds the collector lock for this pass; only
+// that acquisition can settle a stale exclusive collector token (see execute).
+func (s *Service) repair(ctx context.Context, layout paths.Layout, rep *report, collectorHeld bool) error {
 	awaDir := layout.AwaDir()
 	withdrawn := map[int]bool{}
 	// Withdrawn findings leave the report on every return, so a pass that stops early
@@ -93,7 +97,7 @@ func (s *Service) repair(ctx context.Context, layout paths.Layout, rep *report) 
 				}
 				continue
 			}
-		} else if err := s.execute(layout, action); err != nil {
+		} else if err := s.execute(layout, action, collectorHeld); err != nil {
 			rep.add(repairFailed(f, kind, "repair action failed: "+err.Error()))
 			continue
 		}
@@ -152,8 +156,21 @@ func repairKindFor(code doctor.FindingCode) (doctor.RepairKind, bool) {
 // ancestor; removal is idempotent, so re-running --repair is safe. The one
 // exception is RepairWriteStateGitignore, which writes the awa-owned guard rather
 // than removing anything. Every action is idempotent on a healthy project.
-func (s *Service) execute(layout paths.Layout, action doctor.RepairAction) error {
+//
+// A stale exclusive lock is the exception to removal: it is never unlinked by path.
+// The diagnosis that found it ran before this pass took the collector lock, and on the
+// file-token backend taking that lock reclaimed a stale gc.lock and published this
+// pass's own token under the same name — removing the path now would delete the
+// protection the repair is running under. So a stale gc.lock is repaired only by the
+// held collector lock, and any other exclusive name is refused here.
+func (s *Service) execute(layout paths.Layout, action doctor.RepairAction, collectorHeld bool) error {
 	root := layout.Root()
+	if action.Kind() == doctor.RepairRemoveLock && lockfile.IsExclusiveLockName(filepath.Base(action.Target())) {
+		if filepath.Base(action.Target()) == lockfile.CollectorLockName && collectorHeld {
+			return nil
+		}
+		return errors.New("an exclusive lock is reclaimed only by acquiring it, never removed by path")
+	}
 	switch action.Kind() {
 	case doctor.RepairWriteStateGitignore:
 		// The only repair that creates rather than removes state: restore the

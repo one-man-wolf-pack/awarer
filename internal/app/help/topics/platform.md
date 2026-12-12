@@ -53,6 +53,18 @@ those four stat fields are recorded as unavailable rather than guessed. Passing 
 suite qualifies the ordinary workflows on Windows; it does not upgrade those weaker
 guarantees to the Unix ones.
 
+Because no kernel lock releases a Windows lock token, awa asks Windows whether the
+process recorded in a token from this computer still exists. A process Windows
+reports as nonexistent or terminated, whatever its exit code, makes its token stale
+at once: writers and collectors stop waiting for it, the next `awa gc` or
+`awa doctor --repair` reclaims a dead collector's token by taking the lock, and
+`awa doctor` reports what is left. That check proves only absence. A process awa
+may not query (access denied), a failed query, and a running process that has
+reused the recorded process id all keep the token protected — awa cannot tell a
+reused id from the original owner — and a token from another computer still goes
+stale only after 24 hours. This makes crashed owners recoverable; it does not make
+the token protocol a kernel lock.
+
 On Windows the test suite needs the create-symbolic-link privilege (developer mode
 or an elevated process) so that its link cases run instead of being skipped; awa
 itself needs it only to restore a recorded symbolic link. Doctor does not inspect
@@ -116,6 +128,12 @@ developed on.
   (`\\?\C:\...`) spellings are separate forms it does not describe.
 - `.awa/` is assumed to be local, private state on the same filesystem as the
   project.
+- `.awa/locks/staging` is where awa prepares a lock token before publishing it.
+  A release that predates it, run after a downgrade, may report that directory
+  as an unrecognized lock and refuse `awa gc` and `awa doctor --repair`. That is
+  not damage to any evidence: continue with a release that understands this
+  layout rather than deleting anything under `.awa/locks` while another awa
+  command may be using it.
 
 ## Environment names and locale across platforms
 

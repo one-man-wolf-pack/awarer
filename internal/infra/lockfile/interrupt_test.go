@@ -3,7 +3,9 @@ package lockfile
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,9 +13,11 @@ import (
 // acquisitionClass is one of the bounded waits callers drive: a writer standing down
 // for a collector, an exclusive lock held by another holder, and a collector waiting
 // for an in-flight writer. hold takes the protection that makes acquire wait and
-// returns its release; acquire is the attempt under test.
+// returns its release; acquire is the attempt under test. waitsOn names the exclusive
+// lock the wait is blocked by, when there is one: its end must say which lock it was.
 type acquisitionClass struct {
 	name    string
+	waitsOn string
 	hold    func(t *testing.T, root, locks string) func()
 	acquire func(ctx context.Context, root, locks string, owner Owner) (*Lease, error)
 }
@@ -41,22 +45,25 @@ func holdWriter(t *testing.T, root, locks string) func() {
 func acquisitionClasses() []acquisitionClass {
 	return []acquisitionClass{
 		{
-			name: "presence behind an active collector",
-			hold: holdExclusive(CollectorLockName),
+			name:    "presence behind an active collector",
+			waitsOn: CollectorLockName,
+			hold:    holdExclusive(CollectorLockName),
 			acquire: func(ctx context.Context, root, locks string, o Owner) (*Lease, error) {
 				return AcquirePresence(ctx, root, locks, OpCheckpoint, o)
 			},
 		},
 		{
-			name: "collector lock held by another collector",
-			hold: holdExclusive(CollectorLockName),
+			name:    "collector lock held by another collector",
+			waitsOn: CollectorLockName,
+			hold:    holdExclusive(CollectorLockName),
 			acquire: func(ctx context.Context, root, locks string, o Owner) (*Lease, error) {
 				return AcquireExclusive(ctx, root, locks, CollectorLockName, OpGC, o)
 			},
 		},
 		{
-			name: "restore lock held by another restore",
-			hold: holdExclusive(RestoreLockName),
+			name:    "restore lock held by another restore",
+			waitsOn: RestoreLockName,
+			hold:    holdExclusive(RestoreLockName),
 			acquire: func(ctx context.Context, root, locks string, o Owner) (*Lease, error) {
 				return AcquireExclusive(ctx, root, locks, RestoreLockName, OpRestore, o)
 			},
@@ -116,6 +123,14 @@ func TestLockWaitEndIsTimeoutOnlyWhenItsDeadlineExpires(t *testing.T) {
 				}
 				if !end.wantTimeout && (!interrupted || timedOut) {
 					t.Fatalf("err = %v, want context.Canceled and no ErrLockTimeout", err)
+				}
+				if class.waitsOn != "" {
+					if !strings.Contains(err.Error(), class.waitsOn) {
+						t.Fatalf("err = %v, want it to name the lock it waited for (%s)", err, class.waitsOn)
+					}
+					if _, err := os.Lstat(filepath.Join(locks, class.waitsOn)); err != nil {
+						t.Fatalf("the ended wait removed the held %s: %v", class.waitsOn, err)
+					}
 				}
 			})
 		}

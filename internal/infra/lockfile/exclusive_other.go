@@ -27,8 +27,7 @@ import (
 // backoff until ctx is done (classified by waitStopped); an unrecognized lock returns
 // ErrLockUnknown immediately and is never removed.
 func acquireCollector(ctx context.Context, root, locksDir, name string, op Operation, o Owner) (*Lease, error) {
-	relDir, err := fsx.RelUnder(root, locksDir)
-	if err != nil {
+	if _, err := fsx.RelUnder(root, locksDir); err != nil {
 		return nil, err
 	}
 	backoff := 10 * time.Millisecond
@@ -39,7 +38,7 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 		if err != nil {
 			return nil, err
 		}
-		err = fsx.PublishBytesNoFollow(root, relDir, name, data, presencePerm)
+		err = publishToken(root, locksDir, name, data)
 		if err == nil {
 			return &Lease{root: root, locksDir: locksDir, name: name, rec: rec, state: LeaseAcquired}, nil
 		}
@@ -97,7 +96,7 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 					// on disk rather than deleting a live owner's lock. Better a leaked reclaim
 					// file than a destroyed live token; this residual is why the fallback is
 					// best-effort and the flock platforms do not need it.
-					if rerr := fsx.PublishBytesNoFollow(root, relDir, name, claimed, presencePerm); rerr != nil {
+					if rerr := publishToken(root, locksDir, name, claimed); rerr != nil {
 						return nil, fmt.Errorf("lockfile: reclaim race on %q; refusing to destroy a live lock: %w", name, errors.Join(ErrLockUnknown, rerr))
 					}
 					_ = removeLockFile(root, locksDir, claim)
@@ -109,7 +108,7 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 		}
 		// A live owner holds it: wait with bounded backoff until the caller's deadline.
 		if err := waitBackoff(ctx, &backoff, maxBackoff); err != nil {
-			return nil, waitStopped(ctx, fmt.Sprintf("lockfile: %s is held by %s (pid %d on %s)", op, conflict.Operation, conflict.PID, conflict.Hostname))
+			return nil, waitStopped(ctx, fmt.Sprintf("lockfile: %s is held by %s (pid %d on %s; %s)", op, conflict.Operation, conflict.PID, conflict.Hostname, name))
 		}
 	}
 }
@@ -152,12 +151,17 @@ func collectorActive(root, locksDir string, o Owner) (bool, error) {
 	return rec.Classify(o.Now(), o.StaleAfter, o.Hostname, o.Alive) == StatusActive, nil
 }
 
-// collectorLockReportsUnknown reports whether doctor should surface the collector lock
-// as an unknown-lock finding. On the file-content fallback an unrecognized gc.lock is
-// genuinely actionable: it is not self-healing (the acquire path refuses it rather
-// than stealing it) and blocks every collector, so doctor surfaces it for the user —
-// but, like any unknown lock, never removes it.
-func collectorLockReportsUnknown(e ScanEntry) bool { return e.State == EntryUnknown }
+// exclusiveReportState is ExclusiveLockReportState for the file-token backend. Here
+// the token is the lock itself, so an unrecognized one blocks every acquirer and a
+// stale one (its owner proved gone, or a cross-host record past the threshold) stays on
+// disk until the next acquisition of that name reclaims it; both are worth reporting.
+// A live holder is ordinary work, not a finding.
+func exclusiveReportState(e ScanEntry) EntryState {
+	if e.State == EntryUnknown || e.State == EntryStale {
+		return e.State
+	}
+	return 0
+}
 
 // sameRecord reports whether two parsed records describe the same lock instance —
 // same operation, owner, and creation time. It identifies a token across a reclaim so

@@ -48,7 +48,14 @@ func main() {
 	content := flag.String("content", "", "target content for -fix")
 	sleepMs := flag.Int("sleep", 0, "sleep this many milliseconds before exiting (a long-running child for cancellation tests)")
 	readStdin := flag.Bool("read-stdin", false, "read stdin to EOF and report the byte count")
+	pidfile := flag.String("pidfile", "", "write this process's pid to the file first (so a test can stop an orphaned child)")
 	flag.Parse()
+	if *pidfile != "" {
+		if err := os.WriteFile(*pidfile, []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "pidfile error:", err)
+			os.Exit(1)
+		}
+	}
 	if *readStdin {
 		n, err := io.Copy(io.Discard, os.Stdin)
 		if err != nil {

@@ -25,8 +25,7 @@ awa doctor --json       # machine-readable findings (severity, subsystem, code)
 
 Each finding is tagged by the action it invites: `[repaired]` for one `--repair`
 fixed, `[repairable]` for one `--repair` would fix, otherwise its severity.
-`--repair` performs only the safe, mechanical fixes listed below; it never
-touches your worktree.
+`--repair` performs only the safe fixes listed below.
 
 The exit status is the diagnosis, not an awa failure (like `awa run`, there is
 no "awa:" error line): a healthy or warnings-only run exits 0, while unrepaired
@@ -37,7 +36,7 @@ read the findings rather than the code.
 ## Finding codes
 
 Every finding carries a stable machine code from a closed set, so a script can
-branch on the code rather than on the message. They group by subsystem:
+branch on it rather than on the message. By subsystem:
 
 ```text
 config-invalid                a config layer is present but not valid
@@ -107,9 +106,9 @@ size. The next step is a look at retention, not automatic cleanup:
 awa gc --dry-run     # what the configured retention would remove, and why
 ```
 
-`gc` only manages awa's own records; it does not shrink generated project
-output. Set `store_warning_size = "off"` under `[doctor]` to disable the advisory
-and its walk, or a larger size if this project is expected to keep more evidence.
+`gc` manages only awa's own records, not generated project output. Set
+`store_warning_size = "off"` under `[doctor]` to disable the advisory and its
+walk, or a larger size if this project is expected to keep more evidence.
 
 The walk is bounded: it examines at most 1,000,000 entries and descends at most
 32 directory levels. The measurement is one of:
@@ -165,7 +164,10 @@ findings that name it:
 - restores the awa-owned `.awa/.gitignore` guard when it is missing or
   ineffective;
 - removes an orphaned temp artifact under a known `.awa` temp location;
-- removes a lock record it proved stale — never one it cannot classify;
+- removes a writer lock record it proved stale — never one it cannot classify. A
+  stale Windows `gc.lock` is reclaimed by taking the lock, not deleted; a stale
+  Windows `restore.lock` is a warning left to the next `awa restore --apply` (see
+  [awa help platform](platform.md));
 - invalidates the worktree index when it is unreadable or stale, so the next scan
   rebuilds it. The index is acceleration-only state, so dropping it loses nothing
   durable;
@@ -175,17 +177,16 @@ findings that name it:
   files go even if the header was lost rather than never written; stored content
   stays for `awa gc`.
 
-Everything else is diagnosed and left alone, including two cases worth knowing
-about before you reach for `--repair` expecting them. Broad `.awa/` permissions
-are reported, never changed: the Unix finding names the `chmod` to run. And
-reclaiming unreferenced records is [awa help gc](gc.md)'s job — `doctor` never
-deletes a committed checkpoint, run, or blob.
+Everything else is diagnosed and left alone, including two cases people expect
+`--repair` to fix. Broad `.awa/` permissions are reported, never changed: the Unix
+finding names the `chmod` to run. And reclaiming unreferenced records is
+[awa help gc](gc.md)'s job — `doctor` never deletes a committed checkpoint, run,
+or blob.
 
 It never touches your worktree, a run, a blob, a checkpoint with a header, or
 content it does not recognize, and never rewrites a corrupt record into a
-plausible-looking one. A
-finding it cannot fix safely stays reported — but only the findings the five
-repairs above cover are counted as repairable, so a finding doctor will never fix
+plausible one. A finding it cannot fix safely stays reported, but only findings
+the five repairs above cover count as repairable, so one doctor will never fix
 does not hold the exit code at 5 forever.
 
 ## Permission check
@@ -198,18 +199,17 @@ claim).
 
 ## When to use --strict
 
-`--strict` is not a doctor-local flag: it is the shorthand for the global
-`--trust-mode strict`, which doctor honors. That is why it appears in the usage
-line but not in the per-command flag table.
+`--strict` is shorthand for the global `--trust-mode strict`, which doctor honors,
+so it is in the usage line but not the per-command flag table.
 
 By default the checks trust stat signatures (size and modification time) where
-they can. `--strict` recomputes content hashes instead. It is slower — on a large
-store, substantially — and it is the right choice when you suspect a file changed
-without its metadata changing, after a crash, or after copying a project between
-machines or filesystems.
+they can; `--strict` recomputes content hashes instead. It is slower, substantially
+on a large store, and is the right choice when you suspect a file changed without
+its metadata changing, after a crash, or after copying a project between machines
+or filesystems.
 
 `--repair` and `--strict` combine: `awa doctor --repair --strict` diagnoses by
-content and then applies the safe fixes that diagnosis found.
+content and then applies the safe fixes it found.
 
 ## See also
 

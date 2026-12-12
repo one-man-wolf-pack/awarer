@@ -212,16 +212,20 @@ func (s *Service) Run(ctx context.Context, req Request) (_ doctor.DoctorResult, 
 		// lock-timeout error, distinct from corruption. Diagnosis above is read-only and
 		// unlocked. A failed release is reported with the completed repairs, which
 		// stand.
+		// Holding the collector lock also settles a stale file-token gc.lock: taking the
+		// lock reclaimed it, so the repair pass records that rather than unlinking a path.
+		collectorHeld := false
 		if s.locks != nil {
 			release, lerr := s.locks.Acquire()
 			if lerr != nil {
 				return doctor.DoctorResult{}, lerr
 			}
 			defer func() { err = lockrelease.Join(err, release()) }()
+			collectorHeld = true
 		}
 		// A pass that stops early — a cancellation — has still made the repairs before
 		// it; the report of those is returned with the error, never as a clean finish.
-		if err := s.repair(ctx, layout, rep); err != nil {
+		if err := s.repair(ctx, layout, rep, collectorHeld); err != nil {
 			return s.result(rep, capacity, watched), err
 		}
 	}

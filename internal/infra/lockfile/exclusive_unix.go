@@ -180,9 +180,10 @@ func collectorActive(root, locksDir string, _ Owner) (bool, error) {
 	return false, nil // the file is a harmless leftover; no live holder
 }
 
-// collectorLockReportsUnknown reports whether doctor should surface the collector
-// lock as an unknown-lock finding. Under the flock backend it never should: the lock
-// file's contents are advisory, so an unrecognized or empty file is a harmless
-// leftover, not an actionable problem — a live holder is detected by flock, and a
-// crashed one leaves a file the next collector simply reacquires.
-func collectorLockReportsUnknown(ScanEntry) bool { return false }
+// exclusiveReportState is ExclusiveLockReportState for the flock backend: never a
+// finding. The lock file's contents are advisory, so an unrecognized, empty, or
+// dead-owner record is a harmless leftover, not an actionable problem — a live holder is
+// detected by flock, and a crashed one leaves a file the next collector simply
+// reacquires. It is never stale state to unlink either: that would break flock for
+// anyone waiting on the file.
+func exclusiveReportState(ScanEntry) EntryState { return 0 }

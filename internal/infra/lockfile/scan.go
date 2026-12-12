@@ -95,6 +95,12 @@ func scanDir(root, locksDir string, now time.Time, staleAfter time.Duration, hos
 	for _, e := range entries {
 		p := filepath.Join(locksDir, e.Name())
 		se := ScanEntry{Name: e.Name(), Path: p, State: EntryUnknown}
+		if e.Name() == StagingDirName && e.IsDir() {
+			// The lock-local staging directory, listed no-follow as a real directory: it
+			// holds unpublished token bytes, which protect nothing. Anything else carrying
+			// its name falls through and is classified like every other entry.
+			continue
+		}
 		if e.IsDir() {
 			se.Detail = "unrecognized lock entry (a directory)"
 			out = append(out, se)

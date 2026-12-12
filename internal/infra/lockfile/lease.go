@@ -189,9 +189,10 @@ func (l *Lease) State() LeaseState { return l.state }
 // ordering guarantees gc's deletion phase and a writer's work never overlap — the
 // safety the one-shot observation alone could not provide. ctx bounds the wait; if a
 // collector outlasts its deadline, ErrLockTimeout is returned, and if ctx is cancelled
-// instead, its own error is (see waitStopped). The token is published with
-// fsx.PublishBytesNoFollow (root-safe, no-follow, creates .awa/locks on demand), and
-// is left for doctor to reclaim if the writer dies without releasing it.
+// instead, its own error is (see waitStopped). The token is published complete through
+// publishToken (staged in the lock-local staging directory outside the token namespace,
+// root-safe, no-follow, creating .awa/locks on demand), and is left for doctor to
+// reclaim if the writer dies without releasing it.
 func AcquirePresence(ctx context.Context, root, locksDir string, op Operation, owner Owner) (*Lease, error) {
 	if !op.Valid() {
 		return nil, fmt.Errorf("lockfile: refusing to acquire unknown operation %q", op)
@@ -206,8 +207,7 @@ func AcquirePresence(ctx context.Context, root, locksDir string, op Operation, o
 	if err != nil {
 		return nil, err
 	}
-	relDir, err := fsx.RelUnder(root, locksDir)
-	if err != nil {
+	if _, err := fsx.RelUnder(root, locksDir); err != nil {
 		return nil, err
 	}
 	name := fmt.Sprintf("%s-%s-%d-%s.lock", op, sanitizeHost(o.Hostname), o.PID, suffix)
@@ -218,7 +218,7 @@ func AcquirePresence(ctx context.Context, root, locksDir string, op Operation, o
 		// Publish the presence token first, then look for a live collector: a gc that
 		// scans after this publish will see the token and stand down, so the two cannot
 		// both proceed.
-		if err := fsx.PublishBytesNoFollow(root, relDir, name, data, presencePerm); err != nil {
+		if err := publishToken(root, locksDir, name, data); err != nil {
 			return nil, fmt.Errorf("lockfile: publishing presence lock for %s: %w", op, err)
 		}
 		active, err := collectorActive(root, locksDir, o)
@@ -263,13 +263,16 @@ func IsExclusiveLockName(name string) bool {
 	return name == CollectorLockName || name == RestoreLockName
 }
 
-// ExclusiveLockReportsUnknown reports whether doctor should surface the exclusive
-// lock entry e as an unknown-lock finding. The answer is platform-specific: under
-// the flock backend the lock file's contents are advisory, so an unrecognized file
-// is a harmless leftover and never reported; under the file-content fallback an
-// unrecognized exclusive lock is actionable (it blocks every acquirer) and is
-// surfaced. Only pass a ScanEntry whose Name satisfies IsExclusiveLockName.
-func ExclusiveLockReportsUnknown(e ScanEntry) bool { return collectorLockReportsUnknown(e) }
+// ExclusiveLockReportState reports what doctor should surface for the exclusive lock
+// entry e: EntryUnknown or EntryStale for a finding, or the zero state for nothing to
+// report. The answer is platform-specific: under the flock backend the file is an
+// advisory record that deliberately outlives its holder, so it is never reported; under
+// the file-token fallback an unrecognized token blocks every acquirer and a stale one
+// waits for the next acquisition of its name to reclaim it, so both are surfaced.
+// Neither answer is permission to unlink the file — a stale token is reclaimed only
+// through acquisition, which checks its ownership afresh. Only pass a ScanEntry whose
+// Name satisfies IsExclusiveLockName.
+func ExclusiveLockReportState(e ScanEntry) EntryState { return exclusiveReportState(e) }
 
 // AcquireExclusive takes the single exclusive lock named name (the collector lock,
 // gc.lock) so only one holder proceeds at a time. On darwin, linux, and freebsd it is

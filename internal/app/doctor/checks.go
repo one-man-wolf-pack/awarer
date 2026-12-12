@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"awarer/internal/domain/checkpoint"
 	"awarer/internal/domain/doctor"
@@ -664,7 +665,7 @@ func (s *Service) checkIndex(layout paths.Layout, strict bool, rep *report) {
 	}
 }
 
-// checkTemp inspects only the two known temp locations and reports each artifact
+// checkTemp inspects only the known temp locations and reports each artifact
 // found there: one older than the stale threshold is a crash leftover and a
 // repairable orphan, while a fresh one may belong to an active operation and is a
 // non-repairable warning doctor must not delete. A published state directory is
@@ -672,14 +673,16 @@ func (s *Service) checkIndex(layout paths.Layout, strict bool, rep *report) {
 // store/blobs/ here.
 func (s *Service) checkTemp(layout paths.Layout, rep *report) {
 	// store/tmp is a required dir, so its integrity as a real directory is validated
-	// no-follow by checkLayout; runs/tmp is created on demand and is not required, so
-	// the temp checker owns reporting when it exists but is not a usable directory.
+	// no-follow by checkLayout; runs/tmp and the lock token staging dir are created on
+	// demand and are not required, so the temp checker owns reporting when one exists
+	// but is not a usable directory.
 	tempDirs := []struct {
 		path     string
 		required bool
 	}{
 		{layout.TmpDir(), true},                         // store/tmp
 		{filepath.Join(layout.RunsDir(), "tmp"), false}, // runs/tmp
+		{lockfile.StagingDir(layout.LocksDir()), false}, // locks/staging
 	}
 	for _, td := range tempDirs {
 		s.checkOneTempDir(layout.Root(), td.path, td.required, rep)
@@ -752,18 +755,22 @@ func (s *Service) checkLocks(layout paths.Layout, rep *report) {
 	}
 	for _, e := range entries {
 		if lockfile.IsExclusiveLockName(e.Name) {
-			// An exclusive lock (gc.lock, restore.lock) is never doctor's to repair. Under
-			// the flock backend the file deliberately outlives its holder — releasing means
+			// An exclusive lock (gc.lock, restore.lock) is never removed by path. Under the
+			// flock backend the file deliberately outlives its holder — releasing means
 			// closing the descriptor, because unlinking would break flock for anyone
-			// waiting — so a leftover file is normal rather than stale state. Marking it
-			// repairable would also let the repair pass delete the very lock it acquires
-			// moments later, dropping its own exclusivity mid-run. Whether an unrecognized
-			// one is even worth reporting is platform-specific, so defer to the lockfile
-			// package, and never repair it either way.
-			if lockfile.ExclusiveLockReportsUnknown(e) {
+			// waiting — so a leftover file is normal rather than stale state. Under the
+			// file-token fallback a stale token is reclaimed only by acquiring its name,
+			// which checks ownership again; unlinking it after this unlocked diagnosis
+			// could delete the token a later holder — the repair pass itself, for gc.lock —
+			// has published since. What is worth reporting is platform-specific, so defer
+			// to the lockfile package.
+			switch lockfile.ExclusiveLockReportState(e) {
+			case lockfile.EntryUnknown:
 				rep.add(finding(doctor.CodeLockUnknown, doctor.SeverityWarning, doctor.SubsystemLocks,
 					e.Path, e.Name, e.Detail, false))
-			} else {
+			case lockfile.EntryStale:
+				rep.add(staleExclusiveFinding(e))
+			default:
 				rep.pass()
 			}
 			continue
@@ -779,6 +786,22 @@ func (s *Service) checkLocks(layout paths.Layout, rep *report) {
 			rep.pass() // an active lock is healthy
 		}
 	}
+}
+
+// staleExclusiveFinding reports a stale file-token exclusive lock with the recovery
+// that actually reclaims it. doctor --repair takes the collector lock before repairing,
+// and that acquisition reclaims a stale gc.lock, so the finding is repairable; the
+// repair pass removes nothing by path for it. A stale restore.lock is reclaimed by the
+// next restore --apply, which doctor does not run, so it is reported without a repair.
+func staleExclusiveFinding(e lockfile.ScanEntry) doctor.Finding {
+	owner := "stale lock (owner " + e.Record.Operation + " pid " + strconv.Itoa(e.Record.PID) + " on " + e.Record.Hostname +
+		" is gone or the record is past the stale threshold)"
+	if e.Name == lockfile.CollectorLockName {
+		return finding(doctor.CodeLockStale, doctor.SeverityWarning, doctor.SubsystemLocks, e.Path, e.Name,
+			owner+"; awa doctor --repair or the next awa gc reclaims it by taking the lock", true)
+	}
+	return finding(doctor.CodeLockStale, doctor.SeverityWarning, doctor.SubsystemLocks, e.Path, e.Name,
+		owner+"; the next awa restore --apply reclaims it by taking the lock", false)
 }
 
 // checkGit warns when .awa is tracked by git. The git tracker is best-effort: an

@@ -524,7 +524,41 @@ func PublishStreamNoFollow(root, relDir, name string, perm os.FileMode, write fu
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	tmp, tmpName, err := CreateTempAt(dir, publishTempPrefix)
+	return publishStreamVia(dir, dir, name, perm, write)
+}
+
+// PublishStreamStagedNoFollow is PublishStreamNoFollow with the temp file staged in
+// stageRelDir instead of beside its final name: write fills a temp file there, and only
+// the finished, synced file is hard-linked into relDir as name (failing with os.ErrExist
+// if name already exists). It is for a directory whose every entry is read as published
+// state — the lock directory — where a publisher's empty or partial temp file must never
+// appear. Both directories are reached no-follow and created on demand, and they must be
+// on one filesystem: a hard link cannot cross devices, and that failure is returned, not
+// worked around. A staged file that disappears before the link (removed as an orphan by
+// cleanup) fails the publication; nothing is published from it.
+func PublishStreamStagedNoFollow(root, stageRelDir, relDir, name string, perm os.FileMode, write func(io.Writer) error) error {
+	if err := checkLeafName(name); err != nil {
+		return err
+	}
+	dest, err := MkdirAllNoFollow(root, relDir, paths.DirPerm)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dest.Close() }()
+	stage, err := MkdirAllNoFollow(root, stageRelDir, paths.DirPerm)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stage.Close() }()
+	return publishStreamVia(stage, dest, name, perm, write)
+}
+
+// publishStreamVia streams a payload into a temp file created in stage, then
+// hard-links it exclusively into dest as name and removes the temp name. stage and
+// dest may be the same directory. Durability is the published name's: the file is
+// synced before the link and dest is synced after it.
+func publishStreamVia(stage, dest *os.File, name string, perm os.FileMode, write func(io.Writer) error) error {
+	tmp, tmpName, err := CreateTempAt(stage, publishTempPrefix)
 	if err != nil {
 		return err
 	}
@@ -532,18 +566,18 @@ func PublishStreamNoFollow(root, relDir, name string, perm os.FileMode, write fu
 	defer func() {
 		if !committed {
 			_ = tmp.Close()
-			_ = RemoveAt(dir, tmpName)
+			_ = RemoveAt(stage, tmpName)
 		}
 	}()
 	if err := writeTempStream(tmp, write, perm); err != nil {
 		return err
 	}
-	if err := LinkAt(dir, tmpName, dir, name); err != nil {
+	if err := LinkAt(stage, tmpName, dest, name); err != nil {
 		return err
 	}
 	committed = true
-	_ = RemoveAt(dir, tmpName)
-	return SyncDir(dir)
+	_ = RemoveAt(stage, tmpName)
+	return SyncDir(dest)
 }
 
 // ReplaceBytesNoFollow atomically writes data as name inside relDir under root,

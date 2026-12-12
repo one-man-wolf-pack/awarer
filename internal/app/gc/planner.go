@@ -662,7 +662,7 @@ func (p *planner) restorePath(id string) string {
 	return filepath.Join(p.layout.RestoresDir(), id)
 }
 
-// planTemp classifies temp artifacts under the two known temp locations using the
+// planTemp classifies temp artifacts under the known temp locations using the
 // same stale-by-age semantics doctor uses: an artifact older than the stale
 // threshold is a deletion candidate; a fresh one may belong to an active operation
 // and is retained. Symlinks and non-regular nodes are never swept.
@@ -671,6 +671,7 @@ func (p *planner) planTemp() error {
 		p.layout.TmpDir(),
 		filepath.Join(p.layout.RunsDir(), "tmp"),
 		filepath.Join(p.layout.RestoresDir(), "tmp"),
+		lockfile.StagingDir(p.layout.LocksDir()),
 	}
 	for _, dir := range dirs {
 		if err := p.planOneTempDir(dir); err != nil {

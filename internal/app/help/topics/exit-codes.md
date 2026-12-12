@@ -96,7 +96,8 @@ is awa's 1, not the command's; `awa run log` keeps the command's own exit. Its
 timed-out (6) lock wait keeps its exit and still names a lock it could not release,
 and a failed or interrupted `awa doctor --repair` names the repairs it completed.
 `--json` prints no document. `awa doctor` reports the lock left behind as stale once its owner
-has exited, and `awa doctor --repair` removes it.
+has exited, and `awa doctor --repair` removes it; on Windows a left-behind `restore.lock` is
+instead reclaimed by the next `awa restore --apply`.
 
 ## Work that completed before awa failed
 
