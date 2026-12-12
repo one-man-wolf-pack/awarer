@@ -665,12 +665,12 @@ func computeStatusRuns(diag *reviewDiag, ctx context.Context, layout paths.Layou
 	if !res.RunCache.Populated {
 		return reviewRunsDoc{}, nil
 	}
-	svc, cleanup, err := buildRunService(ctx, layout, cfg, indexNone, diag.patterns)
+	// With indexNone no index is ever opened, so there is nothing to clean up.
+	svc, _, err := buildRunService(ctx, layout, cfg, indexNone, diag.patterns, nil)
 	if err != nil {
 		diag.warn("runs", "run-service-failed", "cannot build run service: "+err.Error())
 		return reviewRunsDoc{unavailable: true}, nil
 	}
-	defer cleanup()
 
 	ls, err := svc.Ls(ctx, apprun.LsRequest{Project: proj, Config: cfg, Near: true})
 	if err != nil {

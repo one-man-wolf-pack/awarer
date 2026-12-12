@@ -21,26 +21,29 @@ import (
 	"awarer/internal/infra/checkpointjson"
 	"awarer/internal/infra/gitmeta"
 	"awarer/internal/infra/lockfile"
-	"awarer/internal/infra/sqliteindex"
 	"awarer/internal/infra/worktreefs"
 	"awarer/internal/output"
 )
 
 // buildCheckpointService wires the composition root for "awa checkpoint": the
 // scanner (with its worktree index for hash reuse), the blob store, the checkpoint
-// repository, and the git provider. It returns a cleanup that closes the index,
-// which the caller must defer. checkpoint is the first real consumer of the
+// repository, and the git provider. It returns a cleanup that closes the index if
+// still open and reports any failed index close, which the caller must join to the
+// checkpoint's result. checkpoint is the first real consumer of the
 // scanner, so this is the one place that assembles it.
+//
+// The mutable index is not opened here. The writer lock opens it after acquiring
+// presence, and recovers a corrupt one under collector exclusion (see
+// indexedPresenceLocker), so wiring never creates or repairs index state outside
+// that protection.
 //
 // The direct content reader is anchored at the same root the walker walks, so an
 // ordinary entry reopened from its recorded path at materialization time travels the
 // identical verified traversal the walk's own opener would have.
-func buildCheckpointService(ctx context.Context, layout paths.Layout, cfg domainconfig.Config, warn patternWarner) (*checkpointcmd.Service, func(), error) {
+func buildCheckpointService(ctx context.Context, layout paths.Layout, cfg domainconfig.Config, warn patternWarner, notify func(string)) (*checkpointcmd.Service, func() error, error) {
 	hasher := blake3hash.New()
-	idx, err := sqliteindex.Open(layout.IndexesDir())
-	if err != nil {
-		return nil, nil, stateActionErrorf("opening worktree index: %v", err)
-	}
+	idx := &writerIndex{dir: layout.IndexesDir()}
+	timeout := cfg.Locks.Timeout.Duration()
 	svc := checkpointcmd.New(checkpointcmd.Deps{
 		Scanner:     scanner.New(worktreefs.NewReporting(warn), hasher, idx),
 		Index:       idx,
@@ -53,9 +56,15 @@ func buildCheckpointService(ctx context.Context, layout paths.Layout, cfg domain
 		Now:         time.Now,
 		Rand:        rand.Reader,
 		Version:     app.VersionString(),
-		Locks:       newPresenceLocker(ctx, layout, lockfile.OpCheckpoint, cfg.Locks.Timeout.Duration()),
+		Locks: indexedPresenceLocker{
+			presence:  newPresenceLocker(ctx, layout, lockfile.OpCheckpoint, timeout),
+			collector: newCollectorLocker(ctx, layout, lockfile.OpCheckpoint, timeout),
+			layout:    layout,
+			index:     idx,
+			notify:    notify,
+		},
 	})
-	return svc, func() { _ = idx.Close() }, nil
+	return svc, idx.closeFailure, nil
 }
 
 // checkpointBlobStore lets a test observe the checkpoint's blob materialization; production
@@ -120,11 +129,10 @@ func runCheckpoint(w *output.Writer, inv invocation) error {
 	}
 	cfg := loaded.Config()
 
-	svc, cleanup, err := buildCheckpointService(inv.invCtx(), layout, cfg, warnPatterns(w))
+	svc, indexClosed, err := buildCheckpointService(inv.invCtx(), layout, cfg, warnPatterns(w), w.Diagnostic)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -137,6 +145,9 @@ func runCheckpoint(w *output.Writer, inv invocation) error {
 		CommandCwd: cwd,
 		Message:    message,
 	})
+	// The index closes inside the lock release; a failed close is the checkpoint's own
+	// failure, reported with whatever it published.
+	err = withIndexClose(err, indexClosed())
 	// A published checkpoint stays published whatever fails after it: its id is
 	// reported with the failure, and no JSON document claims success.
 	completed := ""
@@ -289,7 +300,7 @@ func classifyCheckpointError(err error) error {
 	if coded := lockErrorCode(err); coded != nil {
 		return coded
 	}
-	if errors.Is(err, blob.ErrCorruptBlob) || errors.Is(err, checkpoint.ErrCorruptStore) {
+	if errors.Is(err, blob.ErrCorruptBlob) || errors.Is(err, checkpoint.ErrCorruptStore) || errors.Is(err, errWorktreeIndexOpen) {
 		return stateActionErrorf("%v", err)
 	}
 	return genericErrorf("%v", err)

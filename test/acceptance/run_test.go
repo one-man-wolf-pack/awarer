@@ -49,7 +49,21 @@ func main() {
 	sleepMs := flag.Int("sleep", 0, "sleep this many milliseconds before exiting (a long-running child for cancellation tests)")
 	readStdin := flag.Bool("read-stdin", false, "read stdin to EOF and report the byte count")
 	pidfile := flag.String("pidfile", "", "write this process's pid to the file first (so a test can stop an orphaned child)")
+	appendTo := flag.String("append", "", "append one line to this file, counting actual executions")
 	flag.Parse()
+	if *appendTo != "" {
+		f, err := os.OpenFile(*appendTo, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+		if err == nil {
+			_, err = f.WriteString("ran\n")
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "append error:", err)
+			os.Exit(1)
+		}
+	}
 	if *pidfile != "" {
 		if err := os.WriteFile(*pidfile, []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "pidfile error:", err)

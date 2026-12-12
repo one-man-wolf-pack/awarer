@@ -61,9 +61,10 @@ type DirectContent interface {
 
 // LockAcquirer takes a presence lock for the duration of the checkpoint write so
 // a concurrent destructive gc treats the in-flight blobs and checkpoint as protected
-// state. Acquire returns a release function the caller defers; it never blocks on
-// other presence locks (concurrent checkpoints publish distinct checkpoints safely).
-// The lockfile-backed adapter wired at the composition root satisfies it.
+// state. Acquire returns a release function the caller defers. An ordinary
+// acquisition never blocks on other presence locks (concurrent checkpoints publish
+// distinct checkpoints safely); the composition-root adapter waits for other writers
+// only while it recovers a corrupt worktree index under collector exclusion.
 type LockAcquirer interface {
 	Acquire() (release func() error, err error)
 }

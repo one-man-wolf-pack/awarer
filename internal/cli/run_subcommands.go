@@ -198,11 +198,10 @@ func runRunLs(w *output.Writer, inv invocation) error {
 	// hit the cache would not serve is worse than no listing. No index is wired — its
 	// lookups would be skipped — and no presence lock is taken, since nothing here
 	// writes.
-	svc, cleanup, err := buildRunService(inv.invCtx(), layout, cfg, indexNone, warnPatterns(w))
+	svc, _, err := buildRunService(inv.invCtx(), layout, cfg, indexNone, warnPatterns(w), nil)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 
 	res, err := svc.Ls(inv.invCtx(), apprun.LsRequest{
 		Project: proj,
@@ -937,7 +936,8 @@ func buildRunService2(ctx context.Context, opts GlobalOptions) (*apprun.Service,
 	}
 	// buildRunService2 backs the non-scanning subcommands (run log/show/rm); they list
 	// or mutate stored runs and never look a worktree path up, so they need no index.
-	return buildRunService(ctx, layout, cfg, indexNone, nil)
+	svc, _, err := buildRunService(ctx, layout, cfg, indexNone, nil, nil)
+	return svc, func() {}, err
 }
 
 // dumpStream copies a verified stored output stream to out.

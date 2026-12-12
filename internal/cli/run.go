@@ -502,11 +502,13 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 
 	stdinMode, ttyAllowed := effectiveStdin(flags)
 
-	svc, cleanup, err := buildRunService(inv.invCtx(), layout, cfg, indexMutable, warnPatterns(w))
+	svc, indexClosed, err := buildRunService(inv.invCtx(), layout, cfg, indexMutable, warnPatterns(w), w.Diagnostic)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	// Normally svc.Run's lock release has closed the index and the call below only
+	// reports; this covers a return before that, where nothing is open or reported.
+	defer func() { _ = indexClosed() }()
 
 	// Display is a per-invocation presentation concern, decided here at the CLI
 	// boundary; capture and caching are unaffected. On a miss the child streams are
@@ -555,6 +557,9 @@ func executeRun(w *output.Writer, inv invocation, flags runFlags, argv []string)
 		Stdout: outW,
 		Stderr: errW,
 	})
+	// The index closes inside the lock release; a failed close is the run's own
+	// failure, reported beside the child's outcome and any stored record.
+	err = withIndexClose(err, indexClosed())
 	failure := func(err, delivery error) error {
 		_, primary := lockrelease.Split(err)
 		return classifyWithDelivery(err, delivery, runCompleted(res, primary != nil), func(err error) error {
@@ -1262,8 +1267,9 @@ const (
 	// read-only caller (status run-reuse, run explain, run ls), whose scans force a
 	// rehash and would never consult one.
 	indexNone indexMode = iota
-	// indexMutable wires the lazy mutable index that opens (and mutates) on first
-	// use inside the run presence lock. Used only by the run write path, which
+	// indexMutable wires the writer index, opened by the run's writer lock after it
+	// acquires presence (recovering a corrupt index under collector exclusion) and
+	// before any scan, probe or child. Used only by the run write path, which
 	// persists the scan it just performed so the other commands' reads stay accurate.
 	indexMutable
 )
@@ -1271,24 +1277,36 @@ const (
 // buildRunService wires the run service's composition root: the scanner (with its
 // worktree index for hash reuse), the run store, the process runner and
 // executable resolver, and the clock and environment reader. It returns a cleanup
-// that closes the index, which the caller must defer.
-func buildRunService(ctx context.Context, layout paths.Layout, cfg domainconfig.Config, mode indexMode, warn patternWarner) (*apprun.Service, func(), error) {
+// that closes the index if still open and reports any failed index close; the run
+// write path joins it to its result, and callers with indexNone, which never open
+// one, may ignore it. notify receives the writer index's recovery notice; only
+// indexMutable uses it.
+func buildRunService(ctx context.Context, layout paths.Layout, cfg domainconfig.Config, mode indexMode, warn patternWarner, notify func(string)) (*apprun.Service, func() error, error) {
 	hasher := blake3hash.New()
+	timeout := cfg.Locks.Timeout.Duration()
 	// Opening the mutable worktree index mutates it (creates the database, switches
 	// journal mode, may rebuild the schema, clears incomplete-scan markers), so it must
 	// happen under the run presence lock — never at wiring time, where it would race a
-	// collector rebuilding the index. The write path (run) is therefore wired with a
-	// lazy mutable index that opens on first use, inside the locked scan, and writes
-	// back what that scan read. Every other caller gets no index: the read-only ones
-	// force a rehash and would never look a path up, and the non-scanning subcommands
-	// (log/show/rm) never scan at all.
+	// collector rebuilding the index. The write path (run) therefore gets a writer
+	// index that its lock opens after acquiring presence, before the first scan, and
+	// that scan writes back what it read. Every other caller gets no index: the
+	// read-only ones force a rehash and would never look a path up, and the
+	// non-scanning subcommands (log/show/rm) never scan at all.
 	var scn *scanner.Service
-	cleanup := func() {}
+	var locks apprun.LockAcquirer = newPresenceLocker(ctx, layout, lockfile.OpRun, timeout)
+	cleanup := func() error { return nil }
 	switch mode {
 	case indexMutable:
-		li := &lazyIndex{dir: layout.IndexesDir()}
-		scn = scanner.New(worktreefs.NewReporting(warn), hasher, li)
-		cleanup = func() { _ = li.Close() }
+		idx := &writerIndex{dir: layout.IndexesDir()}
+		scn = scanner.New(worktreefs.NewReporting(warn), hasher, idx)
+		locks = indexedPresenceLocker{
+			presence:  newPresenceLocker(ctx, layout, lockfile.OpRun, timeout),
+			collector: newCollectorLocker(ctx, layout, lockfile.OpRun, timeout),
+			layout:    layout,
+			index:     idx,
+			notify:    notify,
+		}
+		cleanup = idx.closeFailure
 	case indexNone:
 		// No index: the scanner always re-hashes and never persists.
 		scn = scanner.New(worktreefs.NewReporting(warn), hasher, nil)
@@ -1308,65 +1326,10 @@ func buildRunService(ctx context.Context, layout paths.Layout, cfg domainconfig.
 		Clock:          realClock{},
 		Hasher:         hasher,
 		AwaVersion:     app.VersionString(),
-		Locks:          runLocks(newPresenceLocker(ctx, layout, lockfile.OpRun, cfg.Locks.Timeout.Duration())),
-		RmLocks:        newPresenceLocker(ctx, layout, lockfile.OpRunRm, cfg.Locks.Timeout.Duration()),
+		Locks:          runLocks(locks),
+		RmLocks:        newPresenceLocker(ctx, layout, lockfile.OpRunRm, timeout),
 	})
 	return svc, cleanup, nil
-}
-
-// lazyIndex defers opening the SQLite worktree index until its first use, so the
-// mutating open lands inside the caller's locked section instead of at wiring time. It
-// is for the run write path, which holds a presence lock before its first scan. A
-// read-only caller must not use it — its first Lookup would trigger a mutating open
-// outside any lock — so such callers are wired with a nil index and re-hash instead.
-type lazyIndex struct {
-	dir  string
-	once sync.Once
-	idx  *sqliteindex.Index
-	err  error
-}
-
-func (l *lazyIndex) open() (*sqliteindex.Index, error) {
-	l.once.Do(func() {
-		idx, err := sqliteindex.Open(l.dir)
-		if err != nil {
-			// Tag the failure so the run classifier maps it to the storage exit code, as
-			// the eager open did before the open was deferred into the locked scan.
-			l.err = fmt.Errorf("%w: %v", errWorktreeIndexOpen, err)
-			return
-		}
-		l.idx = idx
-	})
-	return l.idx, l.err
-}
-
-// errWorktreeIndexOpen marks a failure to open the mutable worktree index on the run
-// write path, so classifyRunError can map it to the storage exit code.
-var errWorktreeIndexOpen = errors.New("opening worktree index")
-
-func (l *lazyIndex) BeginScan(ctx context.Context, meta worktree.ScanMetadata) (worktree.ScanTx, error) {
-	idx, err := l.open()
-	if err != nil {
-		return nil, err
-	}
-	return idx.BeginScan(ctx, meta)
-}
-
-func (l *lazyIndex) Lookup(ctx context.Context, path worktree.RelPath) (worktree.IndexedEntry, bool, error) {
-	idx, err := l.open()
-	if err != nil {
-		return worktree.IndexedEntry{}, false, err
-	}
-	return idx.Lookup(ctx, path)
-}
-
-// Close closes the underlying index if it was ever opened; an unused lazyIndex closes
-// to a no-op.
-func (l *lazyIndex) Close() error {
-	if l.idx != nil {
-		return l.idx.Close()
-	}
-	return nil
 }
 
 // lazyReadOnlyIndex defers a strictly read-only index open until its first Lookup,

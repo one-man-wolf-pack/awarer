@@ -35,22 +35,18 @@ func buildRunShowContext(ctx context.Context, opts GlobalOptions) (*apprun.Servi
 		return nil, nil, "", nil, err
 	}
 	cfg := domainconfig.Defaults()
-	svc, cleanup, err := buildRunService(ctx, layout, cfg, indexNone, nil)
+	// With indexNone no index is ever opened, so the run service has nothing to clean up.
+	svc, _, err := buildRunService(ctx, layout, cfg, indexNone, nil, nil)
 	if err != nil {
 		return nil, nil, "", nil, err
 	}
 	resolver, resolverCleanup, err := buildStateResolver(layout, cfg, nil)
 	if err != nil {
-		cleanup()
 		return nil, nil, "", nil, err
 	}
 	hasher := blake3hash.New()
 	evidence := apprunevidence.NewService(runstore.New(layout, hasher), stateprovider.NewAssessor(resolver))
-	combined := func() {
-		resolverCleanup()
-		cleanup()
-	}
-	return svc, evidence, layout.Root(), combined, nil
+	return svc, evidence, layout.Root(), resolverCleanup, nil
 }
 
 // The documents below are the awa-evidence/v1 wire shape for "run show --json". The

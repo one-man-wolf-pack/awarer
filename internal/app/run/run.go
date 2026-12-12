@@ -61,8 +61,9 @@ type Deps struct {
 
 // LockAcquirer takes a presence lock for the duration of a run's scan and (on a
 // miss) its execution and cache write. Acquire returns a release function the caller
-// defers; it never blocks on other presence locks, only standing down for an active
-// collector. The lockfile-backed adapter wired at the composition root satisfies it.
+// defers. An ordinary acquisition never blocks on other presence locks, only standing
+// down for an active collector; the composition-root adapter waits for other writers
+// only while it recovers a corrupt worktree index under collector exclusion.
 type LockAcquirer interface {
 	Acquire() (release func() error, err error)
 }
