@@ -58,6 +58,15 @@ export SITE_SERVE_ADDR := env("SITE_SERVE_ADDR", "127.0.0.1:8080")
 export AWA_BIN := env("AWA_BIN", "")
 export SITE_RELEASE := env("SITE_RELEASE", "")
 
+# Two independent switches for the ordinary and race suites, both set by CI on the
+# Linux core lane and empty by default, so a local run keeps its summary output and its
+# test-result cache. GO_TEST_FRESH adds -count=1: a result replayed from the restored
+# build cache is evidence about an earlier run, not about this runner. GO_TEST_VERBOSE
+# adds -v, so the output names every skipped test with its reason. Both reach only the
+# `go test` invocations; compiled packages and modules stay cached.
+export GO_TEST_FRESH := env("GO_TEST_FRESH", "")
+export GO_TEST_VERBOSE := env("GO_TEST_VERBOSE", "")
+
 [private]
 default:
     @just --list
@@ -67,7 +76,7 @@ default:
 # Run the Go test suite.
 [group('Tests')]
 test:
-    go test ./...
+    go test ${GO_TEST_FRESH:+-count=1} ${GO_TEST_VERBOSE:+-v} ./...
 
 # Run the high-concurrency, high-interruption acceptance scenarios.
 [doc('Run the stress-tagged acceptance scenarios (slow, scheduler-sensitive, not part of `check`).')]
@@ -178,6 +187,13 @@ clean:
 _gate:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The suites' Git witnesses skip when git is absent, so without this check a machine
+    # lacking it would pass them as skips. Checked first because it is the cheapest.
+    command -v git >/dev/null || {
+        echo '_gate: git is not on PATH; the test suites need it' >&2
+        exit 1
+    }
+    git --version
     out=$(gofmt -l .)
     if [ -n "$out" ]; then echo "gofmt needed:"; echo "$out"; exit 1; fi
     # This file is held to the same formatting gate as the Go sources.
@@ -187,7 +203,7 @@ _gate:
     }
     go vet ./...
     just test
-    go test -race ./...
+    go test -race ${GO_TEST_FRESH:+-count=1} ${GO_TEST_VERBOSE:+-v} ./...
     # golangci-lint logs "no go files to analyze" and still exits 0 in some versions;
     # treat loading zero packages as a failure rather than a silent pass.
     out=$(go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{ golangci-version }} run 2>&1) || {

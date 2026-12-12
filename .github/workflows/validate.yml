@@ -79,7 +79,13 @@ jobs:
         run: |
           go mod download
           go list -m all > /dev/null
+      # Fresh, because setup-go restores the build cache and a replayed test result is
+      # evidence about an earlier run; verbose, so the log names every skipped test with
+      # its reason. Both reach only the ordinary and race suites; see the justfile.
       - name: just _gate
+        env:
+          GO_TEST_FRESH: "1"
+          GO_TEST_VERBOSE: "1"
         run: just _gate
       # One licence scope per event: the two conditions are this workflow's two triggers,
       # so no event gets both and none gets neither.
@@ -141,6 +147,11 @@ jobs:
   # the same reason: this lane is a platform-evidence inventory owned by the workflow,
   # not a second cross-platform command surface. The whole module graph is hydrated
   # first because the licence tool's tests list every module, not only the linked ones.
+  #
+  # Every `go test` here is fresh (`-count=1`) and verbose. setup-go restores the build
+  # cache, and a test result replayed from it is evidence about an earlier run, not
+  # about this runner; compiled packages and modules stay cached. Verbose output puts
+  # each skipped test and its reason in the log.
   windows-portability:
     runs-on: blacksmith-4vcpu-windows-2025
     # The whole suite took about seven minutes on two parallel packages under x64
@@ -183,11 +194,11 @@ jobs:
       # Runs through the same os.Symlink the tests use, so the preflight cannot pass
       # while the suite's links fail for a reason a shell-level probe would miss.
       - name: preflight (symbolic link capability)
-        run: go test ./internal/infra/worktreemut/... -run TestSymlinkCapability -v
+        run: go test -count=1 -v ./internal/infra/worktreemut/... -run TestSymlinkCapability
       - name: go mod download (whole module graph)
         run: go mod download all
       - name: go test (whole ordinary suite)
-        run: go test ./...
+        run: go test -count=1 -v ./...
 
   # Runtime proof for the other shipped platform this repository never runs on. FreeBSD
   # compiles the same Unix implementations as darwin and linux, so what needs observing
@@ -209,7 +220,8 @@ jobs:
   # preferred `toolchain` line, and is not meant to: trailing that line is what makes this
   # lane proof of the floor the platform actually ships rather than a second run of the
   # release toolchain. Modules are hydrated while the network is available; the test
-  # command then runs with the proxy off.
+  # command then runs with the proxy off. As on Windows, every `go test` is fresh
+  # (`-count=1`) and verbose, so the result is this VM's and its skips are in the log.
   freebsd-portability:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -241,8 +253,8 @@ jobs:
             uname -m
             go version
             go mod download
-            go test ./internal/infra/worktreemut/... -run TestSymlinkCapability -v
-            GOPROXY=off GOFLAGS=-mod=readonly go test \
+            go test -count=1 -v ./internal/infra/worktreemut/... -run TestSymlinkCapability
+            GOPROXY=off GOFLAGS=-mod=readonly go test -count=1 -v \
               ./internal/infra/fsx/... \
               ./internal/infra/worktreemut/... \
               ./internal/infra/worktreefs/... \
@@ -258,7 +270,7 @@ jobs:
               ./internal/app/restore/... \
               ./internal/app/doctor/... \
               ./internal/app/docsexport/...
-            GOPROXY=off GOFLAGS=-mod=readonly go test ./internal/infra/process/... -run TestRunnerStdin -v
+            GOPROXY=off GOFLAGS=-mod=readonly go test -count=1 -v ./internal/infra/process/... -run TestRunnerStdin
 
   # The two suites no pull request pays for, in one job because they share one
   # precondition. It builds a binary for its own use and publishes nothing; packaging and
