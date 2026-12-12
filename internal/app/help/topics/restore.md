@@ -36,7 +36,9 @@ awa changes <checkpoint-id>..now -- generated/client
 
 The preview prints the exact apply command using the **resolved immutable id**,
 never the moving reference you typed, so running the suggestion cannot act on a
-state that moved in between.
+state that moved in between. Human restore reports visibly escape line breaks,
+control characters, and explicit bidirectional-text controls in displayed paths
+and source messages; selection, mutation, and `--json` always use exact values.
 
 ## Sources
 

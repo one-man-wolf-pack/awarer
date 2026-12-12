@@ -26,8 +26,9 @@ Listing rows show the command as a one-line preview: line breaks, control and
 bidirectional-text characters are escaped, and a long command ends in `…`. That shortens only the
 display, not stored output; `--command` still matches the original text.
 `awa run show <id>` and `awa run rm` print the whole command with the same escapes
-and no `…`. That text is for reading, not a shell command to copy: the exact
-arguments are in `--json`.
+and no `…`. Displayed `cwd` and path fields in run listings, metadata, and explain
+use the same visible escapes. That text is for reading, not a shell command to copy:
+the exact arguments, `cwd`, and paths are in `--json`.
 
 `awa run log` is chronological history, newest first: everything that was
 recorded, including failed, mutating, and record-only runs. `awa run ls` is a

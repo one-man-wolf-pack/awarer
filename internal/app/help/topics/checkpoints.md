@@ -61,6 +61,11 @@ awa log -n 5          # newest first: short id, message, time
 awa log -n 5 --json   # data.checkpoints[].id and .message
 ```
 
+Human checkpoint, log, status, and header views visibly escape line breaks, control
+characters, and explicit bidirectional-text controls in checkpoint messages. Use
+`awa log --json` for the exact full stored message (status and comparison JSON carry
+only the first line).
+
 Ids are local to this project's `.awa/` store. `latest` names whichever
 checkpoint is newest, so another agent's checkpoint moves it; an id you kept
 does not move.

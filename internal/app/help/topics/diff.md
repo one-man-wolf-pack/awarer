@@ -101,6 +101,14 @@ These are human output modes. Combining any of them with `--json` is a usage
 error, because the JSON document already carries the summary and the paths — see
 [awa help json](json.md).
 
+In human reports, displayed paths (including `--name-only`, rename sides, `paths:`
+filters, and `diff`/`---`/`+++` headers) and baseline checkpoint messages visibly
+escape line breaks, control characters, and explicit bidirectional-text controls
+so names cannot inject report rows or terminal formatting. Ordinary readable text
+stays unchanged, and diff hunk lines are never escaped. `--name-only` prints one
+display name per row as human text, not an arbitrary-filename byte protocol; use
+`--json` when a consumer needs exact path values.
+
 Rename detection is on by default and is bounded: past its limit, comparison
 reports the pair as a delete plus an add rather than spending unbounded time.
 `--no-renames` turns it off explicitly.
