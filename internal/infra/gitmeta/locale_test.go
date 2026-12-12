@@ -3,21 +3,64 @@ package gitmeta
 import (
 	"context"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
 
 // envValue returns the last assignment of name in env, which is the one a process
-// takes: environment blocks are last-wins, and the pin relies on that.
+// takes: environment blocks are last-wins, and the pin relies on that. Names match the
+// way the platform matches them. Windows names are case-insensitive, and the block a
+// process inherits there usually spells PATH as "Path"; Unix names are exact.
 func envValue(env []string, name string) (string, bool) {
+	return lookupEnv(env, name, runtime.GOOS == "windows")
+}
+
+// lookupEnv is envValue with the name rule chosen by the caller, so both rules can be
+// checked on any host.
+func lookupEnv(env []string, name string, foldCase bool) (string, bool) {
 	value, found := "", false
 	for _, e := range env {
-		if n, v, ok := strings.Cut(e, "="); ok && n == name {
+		n, v, ok := strings.Cut(e, "=")
+		if ok && (n == name || foldCase && strings.EqualFold(n, name)) {
 			value, found = v, true
 		}
 	}
 	return value, found
+}
+
+// TestEnvValueFollowsThePlatformNameRule pins the lookup the assertions below depend
+// on. A case-sensitive lookup on Windows misses an inherited "Path" and reports PATH as
+// dropped when it was not; a folding lookup on Unix would accept a variable the process
+// never sees under that name. Either way the last assignment wins and the value is
+// returned exactly.
+func TestEnvValueFollowsThePlatformNameRule(t *testing.T) {
+	env := []string{`Path=C:\Windows`, "LC_ALL=fr_FR.UTF-8", "lc_all=C"}
+	for _, tc := range []struct {
+		rule     string
+		foldCase bool
+		name     string
+		want     string
+		found    bool
+	}{
+		{"windows", true, "PATH", `C:\Windows`, true},
+		{"windows", true, "LC_ALL", "C", true},
+		{"unix", false, "PATH", "", false},
+		{"unix", false, "Path", `C:\Windows`, true},
+		{"unix", false, "LC_ALL", "fr_FR.UTF-8", true},
+	} {
+		got, found := lookupEnv(env, tc.name, tc.foldCase)
+		if got != tc.want || found != tc.found {
+			t.Errorf("%s rule: %s = %q (present=%v), want %q (present=%v)", tc.rule, tc.name, got, found, tc.want, tc.found)
+		}
+	}
+
+	// The native rule is the one this host's process environment follows.
+	_, found := envValue([]string{"Path=x"}, "PATH")
+	if want := runtime.GOOS == "windows"; found != want {
+		t.Errorf("on %s, PATH found in a block spelling it Path = %v, want %v", runtime.GOOS, found, want)
+	}
 }
 
 // TestGitInvocationsPinTheMessageLocale checks the environment a git invocation is
@@ -79,8 +122,10 @@ func TestGitInvocationsInheritEverythingElse(t *testing.T) {
 	if got, ok := envValue(cmd.Env, "AWA_GITMETA_PROBE"); !ok || got != "inherited" {
 		t.Errorf("AWA_GITMETA_PROBE = %q (present=%v), want it inherited", got, ok)
 	}
-	if _, ok := envValue(cmd.Env, "PATH"); !ok && len(os.Environ()) > 0 {
-		t.Error("PATH was not inherited; git would not be found through the caller's PATH")
+	if want, set := os.LookupEnv("PATH"); set {
+		if got, ok := envValue(cmd.Env, "PATH"); !ok || got != want {
+			t.Errorf("PATH = %q (present=%v), want the caller's %q; git would not be found through it", got, ok, want)
+		}
 	}
 }
 

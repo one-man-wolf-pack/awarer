@@ -2,9 +2,11 @@ package acceptance
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -380,17 +382,130 @@ func TestScenario24RecoveryObservationUndoesTheRestore(t *testing.T) {
 	}
 }
 
+// explicitJournal is the explicit-checkpoint journal by identity: the checkpoint ids
+// `awa log` lists, newest first, and the checkpoint `latest` resolves to. It holds no
+// rendered text, because the human log carries relative ages ("just now", "5 seconds
+// ago") that change between two observations of the same journal.
+type explicitJournal struct {
+	ids    []string
+	latest string
+}
+
+// decodeExplicitIDs extracts the listed checkpoint ids, in order, from `awa --json log`.
+func decodeExplicitIDs(logJSON string) ([]string, error) {
+	var doc struct {
+		Data struct {
+			Checkpoints []struct {
+				ID string `json:"id"`
+			} `json:"checkpoints"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(logJSON), &doc); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(doc.Data.Checkpoints))
+	for _, c := range doc.Data.Checkpoints {
+		ids = append(ids, c.ID)
+	}
+	return ids, nil
+}
+
+// observeExplicitJournal reads the journal through the built binary. A failed command
+// stops the test before any comparison, so an empty observation cannot equal another.
+func observeExplicitJournal(t *testing.T, root string) explicitJournal {
+	t.Helper()
+	code, stdout, stderr := awa(t, root, "--json", "log")
+	if code != 0 {
+		t.Fatalf("log --json exit = %d, stderr = %q", code, stderr)
+	}
+	ids, err := decodeExplicitIDs(stdout)
+	if err != nil {
+		t.Fatalf("decode log json: %v\n%s", err, stdout)
+	}
+	code, latest := resolveJSON(t, root, "latest")
+	if code != 0 || latest.Outcome != "resolved" || latest.State == nil {
+		t.Fatalf("resolve latest: exit = %d, result = %+v", code, latest)
+	}
+	return explicitJournal{ids: ids, latest: latest.State.CheckpointID}
+}
+
+// journalDifference describes how after differs from before, or returns "" when both
+// list the same checkpoints in the same order and resolve latest to the same one.
+func journalDifference(before, after explicitJournal) string {
+	var diffs []string
+	if !slices.Equal(before.ids, after.ids) {
+		diffs = append(diffs, fmt.Sprintf("checkpoints %v became %v", before.ids, after.ids))
+	}
+	if before.latest != after.latest {
+		diffs = append(diffs, fmt.Sprintf("latest %q became %q", before.latest, after.latest))
+	}
+	return strings.Join(diffs, "; ")
+}
+
+// TestExplicitJournalOracleIgnoresDisplayTimeButNotIdentity pins the oracle Scenario 24
+// uses, over controlled documents rather than a clock: observations that differ only
+// in what an age is rendered from compare equal, while an added, displaced, replaced or
+// reordered checkpoint, or a moved latest, is a difference.
+func TestExplicitJournalOracleIgnoresDisplayTimeButNotIdentity(t *testing.T) {
+	logDoc := func(entries ...[2]string) string {
+		var b strings.Builder
+		b.WriteString(`{"schema_version":1,"command":"log","data":{"total":` + fmt.Sprint(len(entries)) + `,"checkpoints":[`)
+		for i, e := range entries {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(`{"id":"` + e[0] + `","created_at":"` + e[1] + `","message":"m"}`)
+		}
+		b.WriteString("]}}")
+		return b.String()
+	}
+	journal := func(t *testing.T, doc, latest string) explicitJournal {
+		t.Helper()
+		ids, err := decodeExplicitIDs(doc)
+		if err != nil {
+			t.Fatalf("decode %s: %v", doc, err)
+		}
+		return explicitJournal{ids: ids, latest: latest}
+	}
+
+	before := journal(t, logDoc([2]string{"bbbb", "2026-01-01T00:00:04Z"}, [2]string{"aaaa", "2026-01-01T00:00:00Z"}), "bbbb")
+	for _, tc := range []struct {
+		name  string
+		after explicitJournal
+		same  bool
+	}{
+		{"same identities, other times", journal(t, logDoc([2]string{"bbbb", "2026-06-01T09:30:00Z"}, [2]string{"aaaa", "2026-05-01T00:00:00Z"}), "bbbb"), true},
+		{"checkpoint added", journal(t, logDoc([2]string{"cccc", "2026-01-01T00:00:09Z"}, [2]string{"bbbb", "2026-01-01T00:00:04Z"}, [2]string{"aaaa", "2026-01-01T00:00:00Z"}), "bbbb"), false},
+		{"checkpoint displaced", journal(t, logDoc([2]string{"bbbb", "2026-01-01T00:00:04Z"}), "bbbb"), false},
+		{"checkpoint replaced", journal(t, logDoc([2]string{"bbbb", "2026-01-01T00:00:04Z"}, [2]string{"zzzz", "2026-01-01T00:00:00Z"}), "bbbb"), false},
+		{"order changed", journal(t, logDoc([2]string{"aaaa", "2026-01-01T00:00:00Z"}, [2]string{"bbbb", "2026-01-01T00:00:04Z"}), "bbbb"), false},
+		{"latest moved", journal(t, logDoc([2]string{"bbbb", "2026-01-01T00:00:04Z"}, [2]string{"aaaa", "2026-01-01T00:00:00Z"}), "aaaa"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diff := journalDifference(before, tc.after)
+			if tc.same && diff != "" {
+				t.Errorf("the same journal compared different: %s", diff)
+			}
+			if !tc.same && diff == "" {
+				t.Errorf("a changed journal compared equal: before %+v, after %+v", before, tc.after)
+			}
+		})
+	}
+}
+
 func TestScenario24RestoreNeverCreatesACheckpointOrMovesLatest(t *testing.T) {
 	env := newRestoreEnv(t)
-	_, logBefore, _ := awa(t, env.root, "log", "--oneline")
+	before := observeExplicitJournal(t, env.root)
+	if want := (explicitJournal{ids: []string{env.checkpoint}, latest: env.checkpoint}); journalDifference(want, before) != "" {
+		t.Fatalf("journal before restore = %+v, want only the reviewed checkpoint as latest", before)
+	}
 
 	if code, _, stderr := awa(t, env.root, "restore", "--apply", env.checkpoint, "--", "generated/client"); code != 0 {
 		t.Fatalf("apply exit = %d, stderr = %q", code, stderr)
 	}
 
-	_, logAfter, _ := awa(t, env.root, "log", "--oneline")
-	if logAfter != logBefore {
-		t.Errorf("restore changed the explicit checkpoint log:\nbefore:\n%s\nafter:\n%s", logBefore, logAfter)
+	if diff := journalDifference(before, observeExplicitJournal(t, env.root)); diff != "" {
+		t.Errorf("restore changed the explicit checkpoint journal: %s", diff)
 	}
 	// It IS visible in the full timeline, as its own record kind.
 	code, all, _ := awa(t, env.root, "log", "--all")
