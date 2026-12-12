@@ -127,7 +127,11 @@ const maxValidationDirsShown = 3
 
 func validationDirsLabel(v *runcache.ValidationScope) string {
 	dirs := v.UnobservedDirs
-	label := strings.Join(dirs[:min(len(dirs), maxValidationDirsShown)], ", ")
+	shown := make([]string, 0, min(len(dirs), maxValidationDirsShown))
+	for _, d := range dirs[:min(len(dirs), maxValidationDirsShown)] {
+		shown = append(shown, humanFieldText(d))
+	}
+	label := strings.Join(shown, ", ")
 	if extra := len(dirs) - maxValidationDirsShown; extra > 0 {
 		label += fmt.Sprintf(" (+%d more)", extra)
 	}

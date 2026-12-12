@@ -25,7 +25,7 @@ import (
 type Availability int
 
 const (
-	// Text: a unified text diff is available in FileDiff.Text.
+	// Text: unified diff hunks are available in FileDiff.Hunks.
 	Text Availability = iota
 	// Binary: content differs but is binary; no text diff.
 	Binary
@@ -62,15 +62,42 @@ func (a Availability) String() string {
 	}
 }
 
-// FileDiff is a change paired with its rendered content diff (or the reason
+// FileDiff is a change paired with its rendered content diff hunks (or the reason
 // there is none).
 type FileDiff struct {
 	Change       compare.Change
 	Availability Availability
-	// Text holds the unified diff when Availability is Text.
-	Text string
+	// Hunks holds the single copy of rendered unified-diff hunks when Availability is
+	// Text. Consumers assemble only the projection they need at their output boundary
+	// via Header (streaming human output without copying hunks) or RenderText (single
+	// unified string for JSON).
+	Hunks string
 	// Reason explains a non-text availability for human and JSON output.
 	Reason string
+}
+
+// Header formats only the canonical "---"/"+++" file headers for a text diff using
+// formatPath (nil keeps exact path names), preserving /dev/null for absent sides.
+// Returns "" when the diff has no hunks.
+func (fd FileDiff) Header(formatPath func(string) string) string {
+	if fd.Availability != Text || fd.Hunks == "" {
+		return ""
+	}
+	oldName := labelWith(fd.Change.OldPath, fd.Change.Status == compare.Added, formatPath)
+	newName := labelWith(fd.Change.NewPath, fd.Change.Status == compare.Deleted, formatPath)
+	return difftext.FormatHeader(oldName, newName)
+}
+
+// RenderText assembles the unified diff (headers plus verbatim hunks) with
+// display-formatted path names while keeping /dev/null for absent sides. When
+// formatPath is nil, exact path names are used.
+func (fd FileDiff) RenderText(formatPath func(string) string) string {
+	if fd.Availability != Text || fd.Hunks == "" {
+		return ""
+	}
+	oldName := labelWith(fd.Change.OldPath, fd.Change.Status == compare.Added, formatPath)
+	newName := labelWith(fd.Change.NewPath, fd.Change.Status == compare.Deleted, formatPath)
+	return difftext.FormatUnified(oldName, newName, fd.Hunks)
 }
 
 // Service runs the diff use case. Construct it with New.
@@ -361,9 +388,7 @@ func (s *Service) fileDiff(left, right *state.ResolvedState, c compare.Change, c
 		return fd, nil
 	}
 
-	oldName := label(c.OldPath, c.Status == compare.Added)
-	newName := label(c.NewPath, c.Status == compare.Deleted)
-	text, err := renderText(algorithm, oldName, newName, oldBytes, newBytes, contextLines)
+	hunks, err := renderHunks(algorithm, oldBytes, newBytes, contextLines)
 	if err != nil {
 		if errors.Is(err, difftext.ErrTooLarge) {
 			fd.Availability = Unavailable
@@ -373,22 +398,22 @@ func (s *Service) fileDiff(left, right *state.ResolvedState, c compare.Change, c
 		return FileDiff{}, err
 	}
 	fd.Availability = Text
-	fd.Text = text
+	fd.Hunks = hunks
 	return fd, nil
 }
 
-// renderText dispatches to the selected text diff engine. This is the single
+// renderHunks dispatches to the selected text diff engine. This is the single
 // selection point between the two engines: the rest of fileDiff — the binary,
 // hash-only, size, and content-availability gates — is identical regardless of
 // algorithm. An unknown algorithm fails loudly rather than silently rendering
 // Myers: the chosen engine is part of the diff's evidence, so a wiring error
 // must not be masked by a default.
-func renderText(algorithm config.DiffAlgorithm, oldName, newName string, old, new []byte, contextLines int) (string, error) {
+func renderHunks(algorithm config.DiffAlgorithm, old, new []byte, contextLines int) (string, error) {
 	switch algorithm {
 	case config.DiffMyers:
-		return difftext.Unified(oldName, newName, old, new, contextLines)
+		return difftext.UnifiedHunks(old, new, contextLines)
 	case config.DiffHistogram:
-		return difftext.UnifiedHistogram(oldName, newName, old, new, contextLines)
+		return difftext.UnifiedHistogramHunks(old, new, contextLines)
 	default:
 		return "", fmt.Errorf("unknown diff algorithm %q", algorithm)
 	}
@@ -407,10 +432,13 @@ func metadataReason(c compare.Change) string {
 	return "metadata changed"
 }
 
-// label names a diff side, using /dev/null for an absent side.
-func label(p worktree.RelPath, absent bool) string {
+// labelWith names a diff side, using /dev/null for an absent side.
+func labelWith(p worktree.RelPath, absent bool, formatPath func(string) string) string {
 	if absent || p.IsZero() {
 		return "/dev/null"
+	}
+	if formatPath != nil {
+		return formatPath(p.String())
 	}
 	return p.String()
 }

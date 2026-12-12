@@ -270,20 +270,23 @@ func renderFileDiff(w *output.Writer, fd appdiff.FileDiff) {
 	c := fd.Change
 	if fd.Availability == appdiff.Text {
 		w.Line(diffHeader(c))
-		w.Raw([]byte(fd.Text))
+		if hdr := fd.Header(humanFieldText); hdr != "" {
+			w.Raw([]byte(hdr))
+			w.Raw([]byte(fd.Hunks))
+		}
 		return
 	}
-	reason := fd.Reason
+	reason := humanFieldText(fd.Reason)
 	if a := counterpartAnnotation(c); a != "" {
 		reason += ", " + a
 	}
-	w.Linef("%s %s (%s)", c.Status.Code(), primaryPath(c), reason)
+	w.Linef("%s %s (%s)", c.Status.Code(), humanFieldText(primaryPath(c)), reason)
 }
 
 func diffHeader(c compare.Change) string {
-	header := "diff " + primaryPath(c)
+	header := "diff " + humanFieldText(primaryPath(c))
 	if c.Status == compare.Renamed {
-		header = "diff " + c.OldPath.String() + " -> " + c.NewPath.String()
+		header = "diff " + humanFieldText(c.OldPath.String()) + " -> " + humanFieldText(c.NewPath.String())
 	}
 	// Surface a permission change in the header so it stays visible even when the
 	// content also changed and a textual body follows.
@@ -341,7 +344,7 @@ func streamDiffJSON(w *output.Writer, sr appdiff.StreamResult, filters []worktre
 					Reason:       fd.Reason,
 				}
 				if fd.Availability == appdiff.Text {
-					v.Diff = fd.Text
+					v.Diff = fd.RenderText(nil)
 				}
 				arr.Add(v)
 				// Stop once the sink breaks: each pull is a blob read + diff render, so draining

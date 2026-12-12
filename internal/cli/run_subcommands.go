@@ -329,7 +329,7 @@ func nearLines(c apprun.RunReuseCandidate, td domainconfig.TimeDisplay, now time
 		lines = append(lines, changedSampleLines(*c.Changed)...)
 	}
 	for _, h := range c.Hints {
-		lines = append(lines, "    hint: "+h.Message)
+		lines = append(lines, "    hint: "+humanFieldText(h.Message))
 	}
 	return lines
 }
@@ -392,7 +392,7 @@ func changedSampleLines(s runcache.ChangedPathSample) []string {
 	}
 	parts := make([]string, 0, len(paths))
 	for _, p := range paths {
-		parts = append(parts, p.Status+" "+p.Path)
+		parts = append(parts, p.Status+" "+humanFieldText(p.Path))
 	}
 	head := fmt.Sprintf("    changed inputs (%d): %s", s.Total(), strings.Join(parts, ", "))
 	if s.Truncated() {
@@ -441,7 +441,7 @@ func lsLineStatus(e apprun.LsEntry, td domainconfig.TimeDisplay, now time.Time, 
 		exitLabel(en.Exit),
 		durLabel(en),
 		shortHex(en.Key.Hex()),
-		en.KeyInput.CWD.String(),
+		humanFieldText(en.KeyInput.CWD.String()),
 		commandPreview(en.KeyInput.Command.Argv),
 		trunc,
 		status,
@@ -1000,7 +1000,7 @@ func logLine(le apprun.LogEntry, td domainconfig.TimeDisplay, now time.Time) str
 func renderShowMeta(w *output.Writer, e runcache.RunEntry, td domainconfig.TimeDisplay, now time.Time) {
 	w.Linef("id:        %s", e.ID.String())
 	w.Linef("command:   %s", commandText(e.KeyInput.Command.Argv))
-	w.Linef("cwd:       %s", e.KeyInput.CWD.String())
+	w.Linef("cwd:       %s", humanFieldText(e.KeyInput.CWD.String()))
 	w.Linef("exit:      %s", exitLabel(e.Exit))
 	w.Linef("started:   %s", FormatTime(td, e.StartedAt, now))
 	w.Linef("finished:  %s", FormatTime(td, e.FinishedAt, now))
@@ -1017,7 +1017,11 @@ func renderShowMeta(w *output.Writer, e runcache.RunEntry, td domainconfig.TimeD
 	w.Linef("reuse:     %s", reuse)
 	w.Linef("mutation:  %s", e.Mutation.Outcome().String())
 	w.Linef("key:       %s", e.Key.String())
-	w.Linef("inputs:    tree=%s trust=%s scope=%s", e.KeyInput.InputTreeHash.String(), e.KeyInput.TrustMode.String(), strings.Join(e.KeyInput.IncludeScope, ","))
+	scopeParts := make([]string, len(e.KeyInput.IncludeScope))
+	for i, s := range e.KeyInput.IncludeScope {
+		scopeParts[i] = humanFieldText(s)
+	}
+	w.Linef("inputs:    tree=%s trust=%s scope=%s", e.KeyInput.InputTreeHash.String(), e.KeyInput.TrustMode.String(), strings.Join(scopeParts, ","))
 	if v := e.KeyInput.Validation; v != nil {
 		w.Linef("policy:    %s", validationPolicyLine(v))
 		if line := identityFactsLine(v, e.PostRunFacts, false, runcache.ProbeAuthorization{}); line != "" {

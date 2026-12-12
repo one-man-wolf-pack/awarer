@@ -99,7 +99,11 @@ type diffFunc func(a, b []line) ([]op, error)
 // answers cheaply, before any size check — and ErrTooLarge when a differing
 // input exceeds the diff budget.
 func Unified(oldName, newName string, old, new []byte, context int) (string, error) {
-	return unifiedWith(myers, oldName, newName, old, new, context)
+	hunks, err := UnifiedHunks(old, new, context)
+	if err != nil {
+		return "", err
+	}
+	return FormatUnified(oldName, newName, hunks), nil
 }
 
 // UnifiedHistogram renders the same unified diff as Unified but uses the hybrid
@@ -108,13 +112,54 @@ func Unified(oldName, newName string, old, new []byte, context int) (string, err
 // contract — identical-is-empty, the size budget, and ErrTooLarge — matches
 // Unified exactly, so the two are interchangeable from the caller's view.
 func UnifiedHistogram(oldName, newName string, old, new []byte, context int) (string, error) {
-	return unifiedWith(histogram, oldName, newName, old, new, context)
+	hunks, err := UnifiedHistogramHunks(old, new, context)
+	if err != nil {
+		return "", err
+	}
+	return FormatUnified(oldName, newName, hunks), nil
 }
 
-// unifiedWith is the engine-agnostic body: it applies the identical-is-empty
+// UnifiedHunks renders only the unified-diff hunks (without the "---"/"+++" file
+// headers) using Myers' algorithm. Callers combine the returned hunks with
+// FormatUnified so header formatting and hunk bytes have one boundary owner.
+func UnifiedHunks(old, new []byte, context int) (string, error) {
+	return hunksWith(myers, old, new, context)
+}
+
+// UnifiedHistogramHunks renders only the unified-diff hunks (without the "---"/"+++"
+// file headers) using the hybrid Histogram engine.
+func UnifiedHistogramHunks(old, new []byte, context int) (string, error) {
+	return hunksWith(histogram, old, new, context)
+}
+
+// FormatHeader formats the canonical "---"/"+++" unified-diff file headers. It is
+// the single owner of the unified-diff header format.
+func FormatHeader(oldName, newName string) string {
+	var sb strings.Builder
+	sb.Grow(len(oldName) + len(newName) + 10)
+	fmt.Fprintf(&sb, "--- %s\n", oldName)
+	fmt.Fprintf(&sb, "+++ %s\n", newName)
+	return sb.String()
+}
+
+// FormatUnified prepends the canonical "---"/"+++" file headers to pre-rendered hunks.
+// An empty hunks string produces an empty diff.
+func FormatUnified(oldName, newName, hunks string) string {
+	if hunks == "" {
+		return ""
+	}
+	hdr := FormatHeader(oldName, newName)
+	var sb strings.Builder
+	sb.Grow(len(hdr) + len(hunks))
+	sb.WriteString(hdr)
+	sb.WriteString(hunks)
+	return sb.String()
+}
+
+// hunksWith is the engine-agnostic body: it applies the identical-is-empty
 // fast path and the per-side size budget before any engine work, runs the
-// chosen diff engine, and renders the ops as a unified diff.
-func unifiedWith(diff diffFunc, oldName, newName string, old, new []byte, context int) (string, error) {
+// chosen diff engine, and renders the ops as unified-diff hunks.
+func hunksWith(diff diffFunc, old, new []byte, context int) (string, error) {
 	if context < 0 {
 		context = 0
 	}
@@ -132,20 +177,18 @@ func unifiedWith(diff diffFunc, oldName, newName string, old, new []byte, contex
 	if err != nil {
 		return "", err
 	}
-	return render(oldName, newName, ops, context), nil
+	return renderHunks(ops, context), nil
 }
 
-// render groups the flat op list into hunks and writes the unified-diff text,
+// renderHunks groups the flat op list into hunks and writes the hunk lines,
 // returning the empty string when there is no change to show.
-func render(oldName, newName string, ops []op, context int) string {
+func renderHunks(ops []op, context int) string {
 	hunks := group(ops, context)
 	if len(hunks) == 0 {
 		return ""
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "--- %s\n", oldName)
-	fmt.Fprintf(&sb, "+++ %s\n", newName)
 	for _, h := range hunks {
 		fmt.Fprintf(&sb, "@@ -%s +%s @@\n", rangeSpec(h.oldStart, h.oldCount), rangeSpec(h.newStart, h.newCount))
 		for _, o := range h.ops {

@@ -427,7 +427,7 @@ func renderLogHuman(w *output.Writer, res logcmd.Result, td domainconfig.TimeDis
 		}
 		w.Line(header)
 		if !s.Message.IsZero() {
-			w.Linef("    %s", s.Message.FirstLine())
+			w.Linef("    %s", humanFieldText(s.Message.FirstLine()))
 		}
 		w.Linef("    files: %d  blobs: %d  hash-only: %d  skipped: %d", s.Stats.Files, s.Stats.Blobs, s.Stats.HashOnly, s.Stats.Skipped)
 	}
@@ -444,7 +444,7 @@ func renderLogOneline(w *output.Writer, res logcmd.Result, td domainconfig.TimeD
 	for _, s := range res.Entries {
 		line := s.ID.Short() + " " + FormatTime(td, s.CreatedAt, now)
 		if !s.Message.IsZero() {
-			line += " " + s.Message.FirstLine()
+			line += " " + humanFieldText(s.Message.FirstLine())
 		}
 		w.Line(line)
 	}
@@ -459,7 +459,7 @@ func renderLogDetail(w *output.Writer, res logcmd.Result, td domainconfig.TimeDi
 	w.Linef("checkpoint: %s", s.ID.String())
 	w.Linef("created:    %s", FormatTime(td, s.CreatedAt, now))
 	if !s.Message.IsZero() {
-		w.Linef("message:    %s", s.Message.String())
+		w.Linef("message:    %s", humanFieldText(s.Message.String()))
 	}
 	w.Linef("trust mode: %s", s.TrustMode.String())
 	w.Linef("tree hash:  %s", s.TreeHash.String())
@@ -634,7 +634,7 @@ func renderTimelineHuman(w *output.Writer, res timeline.Result, td domainconfig.
 			s := e.Checkpoint
 			line := e.Ref + "  " + at + "  " + e.Kind.Label()
 			if !s.Message.IsZero() {
-				line += "  \"" + s.Message.FirstLine() + "\""
+				line += "  " + quoteHumanField(s.Message.FirstLine())
 			}
 			if e.Counts != nil {
 				line += "  " + formatCounts(e.Counts)
@@ -658,7 +658,7 @@ func renderTimelineHuman(w *output.Writer, res timeline.Result, td domainconfig.
 				continue
 			}
 			if r.SourceSummaryLine() != "" {
-				line += "  " + r.SourceSummaryLine()
+				line += "  " + humanFieldText(r.SourceSummaryLine())
 			}
 			w.Line(line)
 		case timeline.EntryGitCommit:

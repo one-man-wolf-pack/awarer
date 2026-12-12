@@ -37,12 +37,12 @@ func renderRestore(w *output.Writer, res apprestore.Result, td domainconfig.Time
 	// all, and printing it would hand back something awa cannot resolve.
 	w.Linef("source: %s (%s)%s", src.CanonicalRef(), src.Kind(), sourceAgeSuffix(res, td))
 	if res.SourceMessage != "" {
-		w.Linef("        %q", res.SourceMessage)
+		w.Linef("        %s", quoteHumanField(res.SourceMessage))
 	}
 	if src.Requested() != src.CanonicalRef() {
-		w.Linef("        requested as %s", src.Requested())
+		w.Linef("        requested as %s", humanFieldText(src.Requested()))
 	}
-	w.Linef("selection: %s", r.Selection().String())
+	w.Linef("selection: %s", humanRestoreSelection(r.Selection()))
 
 	renderRestoreCounts(w, r.Counts())
 	if r.Outcome() == domrestore.OutcomePreview {
@@ -105,7 +105,7 @@ func renderRestoreBlocked(w *output.Writer, r domrestore.ApplyResult) {
 		if shown >= maxSampledPathsShown {
 			break
 		}
-		w.Linef("  %s: %s", f.Path, reasonList(f.Reasons))
+		w.Linef("  %s: %s", humanFieldText(f.Path.String()), reasonList(f.Reasons))
 		shown++
 	}
 	if shown == 0 && len(r.Reasons()) > 0 {
@@ -168,13 +168,13 @@ func renderApplyOutcome(w *output.Writer, res apprestore.Result) {
 			w.Linef("  (+%d more)", len(r.Failures())-maxSampledPathsShown)
 			break
 		}
-		w.Linef("  %s: %s", f.Path, reasonList(f.Reasons))
+		w.Linef("  %s: %s", humanFieldText(f.Path.String()), reasonList(f.Reasons))
 	}
 	// A failure that could not be returned as an error because the worktree had already
 	// changed. The reason token above says what class it was; this says what happened,
 	// which is the part a person needs to act on.
 	if res.Diagnostic != "" {
-		w.Diagnostic("note: the commit stopped on: " + res.Diagnostic)
+		w.Diagnostic("note: the commit stopped on: " + humanFieldText(res.Diagnostic))
 	}
 	if res.RecoveryRef != "" {
 		w.Linef("recovery: %s", res.RecoveryRef)
@@ -190,6 +190,21 @@ func reasonList(reasons []domrestore.Reason) string {
 	parts := make([]string, len(reasons))
 	for i, r := range reasons {
 		parts[i] = r.String()
+	}
+	return strings.Join(parts, ", ")
+}
+
+// humanRestoreSelection renders the restore selection for human display without
+// altering the underlying exact Selection or passing displayed text back into
+// selection or mutation paths.
+func humanRestoreSelection(sel domrestore.Selection) string {
+	if sel.All() {
+		return sel.String()
+	}
+	ps := sel.Paths()
+	parts := make([]string, len(ps))
+	for i, p := range ps {
+		parts[i] = humanFieldText(p.String())
 	}
 	return strings.Join(parts, ", ")
 }

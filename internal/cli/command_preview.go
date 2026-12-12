@@ -74,17 +74,54 @@ func commandText(argv []string) string {
 		if i > 0 {
 			b.WriteByte(' ')
 		}
-		for j := 0; j < len(arg); {
-			r, size := utf8.DecodeRuneInString(arg[j:])
-			if esc := commandEscape(r, size, arg[j]); esc != "" {
-				b.WriteString(esc)
-			} else {
-				b.WriteString(arg[j : j+size])
-			}
-			j += size
-		}
+		writeHumanField(&b, arg, false)
 	}
 	return b.String()
+}
+
+// humanFieldText renders a structured human report field (path, cwd, checkpoint message,
+// or diagnostic label) using the same visible escaping meaning as commandPreview and
+// commandText: line breaks, other control characters, Unicode line separators, explicit
+// bidirectional controls and invalid UTF-8 are written as visible escapes, while ordinary
+// readable text and non-bidi Unicode format characters (such as ZWJ) stay unchanged.
+//
+// Presentation only: never pass the result back to storage, keys, filters, restore
+// selections, or JSON.
+func humanFieldText(s string) string {
+	var b strings.Builder
+	writeHumanField(&b, s, false)
+	return b.String()
+}
+
+// quoteHumanField renders a human report field enclosed in double quotes using the same
+// visible escaping policy as humanFieldText (preserving non-bidi Unicode formatting such
+// as ZWJ), while also escaping internal double quotes (\") and literal backslashes (\\)
+// so quotes, literal "\n" text, and actual line breaks stay visibly distinct.
+func quoteHumanField(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	writeHumanField(&b, s, true)
+	b.WriteByte('"')
+	return b.String()
+}
+
+func writeHumanField(b *strings.Builder, s string, quoted bool) {
+	for j := 0; j < len(s); {
+		r, size := utf8.DecodeRuneInString(s[j:])
+		switch {
+		case quoted && r == '\\':
+			b.WriteString(`\\`)
+		case quoted && r == '"':
+			b.WriteString(`\"`)
+		default:
+			if esc := commandEscape(r, size, s[j]); esc != "" {
+				b.WriteString(esc)
+			} else {
+				b.WriteString(s[j : j+size])
+			}
+		}
+		j += size
+	}
 }
 
 // commandEscape returns the visible escape for a rune of a rendered command that must

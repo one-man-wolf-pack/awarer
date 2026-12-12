@@ -168,8 +168,9 @@ func TestDiffCheckpointToCheckpointText(t *testing.T) {
 	if fd.Availability != appdiff.Text {
 		t.Fatalf("availability = %v, want Text; reason=%q", fd.Availability, fd.Reason)
 	}
-	if !strings.Contains(fd.Text, "-line2") || !strings.Contains(fd.Text, "+CHANGED") {
-		t.Errorf("diff text missing change:\n%s", fd.Text)
+	text := fd.RenderText(nil)
+	if !strings.Contains(text, "-line2") || !strings.Contains(text, "+CHANGED") {
+		t.Errorf("diff text missing change:\n%s", text)
 	}
 }
 
@@ -202,8 +203,9 @@ func TestDiffHistogramAlgorithmRoutes(t *testing.T) {
 	if fd.Availability != appdiff.Text {
 		t.Fatalf("availability = %v, want Text; reason=%q", fd.Availability, fd.Reason)
 	}
-	if !strings.Contains(fd.Text, "-line2") || !strings.Contains(fd.Text, "+CHANGED") {
-		t.Errorf("histogram diff text missing change:\n%s", fd.Text)
+	text := fd.RenderText(nil)
+	if !strings.Contains(text, "-line2") || !strings.Contains(text, "+CHANGED") {
+		t.Errorf("histogram diff text missing change:\n%s", text)
 	}
 }
 
@@ -314,8 +316,8 @@ func TestDiffModeOnlyChangeIsMetadata(t *testing.T) {
 	if !strings.Contains(fd.Reason, "mode") {
 		t.Errorf("reason = %q, want it to mention the mode change", fd.Reason)
 	}
-	if fd.Text != "" {
-		t.Errorf("metadata change must carry no diff text, got %q", fd.Text)
+	if fd.Hunks != "" || fd.RenderText(nil) != "" {
+		t.Errorf("metadata change must carry no diff text, got hunks=%q text=%q", fd.Hunks, fd.RenderText(nil))
 	}
 }
 

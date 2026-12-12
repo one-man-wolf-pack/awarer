@@ -866,7 +866,7 @@ func emitCacheDiagnosis(w *output.Writer, res apprun.Result, sum apprun.RunExecu
 	// Advisory only: a hint suggests where a [run] exclude might belong; it never
 	// implies the path is safe to ignore and never removes it from the sample above.
 	if len(n.Hints) > 0 {
-		w.Diagnostic("  hint: review [run] excludes near " + n.Hints[0].Suggestion)
+		w.Diagnostic("  hint: review [run] excludes near " + humanFieldText(n.Hints[0].Suggestion))
 	}
 	// A deliberately recorded nearest run is history to read, not a near miss to
 	// chase; every other reason keeps the near-miss pointer.
@@ -884,7 +884,7 @@ func changedInputsLabel(s *runcache.ChangedPathSample) string {
 	paths := s.Paths()
 	names := make([]string, 0, len(paths))
 	for _, p := range paths {
-		names = append(names, p.Path)
+		names = append(names, humanFieldText(p.Path))
 	}
 	label := strings.Join(names, ", ")
 	if s.Truncated() {

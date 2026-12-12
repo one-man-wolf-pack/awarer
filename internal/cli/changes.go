@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -240,7 +239,7 @@ func renderChanges(w *output.Writer, sr changes.StreamResult, filters []worktree
 		wrote := false
 		var unproved counterpartTally
 		for cur.Next() {
-			w.Line(cur.Change().PrimaryPath().String())
+			w.Line(humanFieldText(cur.Change().PrimaryPath().String()))
 			unproved.add(cur.Change())
 			wrote = true
 		}
@@ -376,7 +375,11 @@ func renderRangeHeader(w *output.Writer, sum state.StateRangeSummary, td domainc
 	w.Line("basis: " + basisLabel(sum))
 	emitScanConfigMismatch(w, sum)
 	if len(sum.PathFilters) > 0 {
-		w.Linef("paths: %s", strings.Join(sum.PathFilters, ", "))
+		escaped := make([]string, len(sum.PathFilters))
+		for i, p := range sum.PathFilters {
+			escaped[i] = humanFieldText(p)
+		}
+		w.Linef("paths: %s", strings.Join(escaped, ", "))
 	}
 }
 
@@ -422,7 +425,7 @@ func shortConfigHash(h hashing.ConfigHash) string {
 func baselineLabel(shortID, message string, createdAt time.Time, td domainconfig.TimeDisplay, now time.Time) string {
 	label := "checkpoint " + shortID
 	if message != "" {
-		label += " " + strconv.Quote(message)
+		label += " " + quoteHumanField(message)
 	}
 	if !createdAt.IsZero() {
 		label += " (" + FormatTime(td, createdAt, now) + ")"
@@ -483,11 +486,11 @@ func formatChangeLine(c compare.Change) string {
 	b.WriteString(c.Status.Code())
 	b.WriteByte(' ')
 	if c.Status == compare.Renamed {
-		b.WriteString(c.OldPath.String())
+		b.WriteString(humanFieldText(c.OldPath.String()))
 		b.WriteString(" -> ")
-		b.WriteString(c.NewPath.String())
+		b.WriteString(humanFieldText(c.NewPath.String()))
 	} else {
-		b.WriteString(c.PrimaryPath().String())
+		b.WriteString(humanFieldText(c.PrimaryPath().String()))
 	}
 	if annots := changeAnnotations(c); len(annots) > 0 {
 		b.WriteString(" (")
@@ -506,7 +509,7 @@ func changeAnnotations(c compare.Change) []string {
 		annots = append(annots, fmt.Sprintf("mode %04o -> %04o", c.OldMode, c.NewMode))
 	}
 	if c.Note != "" {
-		annots = append(annots, c.Note)
+		annots = append(annots, humanFieldText(c.Note))
 	}
 	if a := counterpartAnnotation(c); a != "" {
 		annots = append(annots, a)

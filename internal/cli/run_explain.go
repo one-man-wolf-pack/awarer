@@ -448,7 +448,7 @@ func renderExplain(w *output.Writer, res apprun.ExplainResult, requirementOrigin
 			}
 		}
 		for _, h := range c.Hints {
-			w.Line("    hint: " + h.Message)
+			w.Line("    hint: " + humanFieldText(h.Message))
 		}
 	}
 
@@ -560,9 +560,9 @@ func diffLine(d runcache.Difference) string {
 		if domainconfig.IsReservedEnvName(name) {
 			name += " (awa-injected)"
 		}
-		return "env " + name + " " + string(d.EnvChange) + " (" + d.Old + " -> " + d.New + ")"
+		return "env " + humanFieldText(name) + " " + string(d.EnvChange) + " (" + humanFieldText(d.Old) + " -> " + humanFieldText(d.New) + ")"
 	}
-	return humanReason(string(d.Code)) + " (" + d.Old + " -> " + d.New + ")"
+	return humanReason(string(d.Code)) + " (" + humanFieldText(d.Old) + " -> " + humanFieldText(d.New) + ")"
 }
 
 // humanReason renders a stable reason/difference token as a readable phrase.

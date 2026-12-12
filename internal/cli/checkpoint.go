@@ -228,7 +228,7 @@ func renderCheckpoint(w *output.Writer, res checkpointcmd.Result) {
 	s := res.Header
 	w.Linef("created checkpoint %s", s.ID.Short())
 	if !s.Message.IsZero() {
-		w.Linef("message:    %s", s.Message.FirstLine())
+		w.Linef("message:    %s", humanFieldText(s.Message.FirstLine()))
 	}
 	// The full id and explicit follow-up ranges make this checkpoint reusable across
 	// a long review/fix loop: latest is shared project-local state and may move if
