@@ -58,3 +58,28 @@ func TestInspectUnavailableOnPermission(t *testing.T) {
 		t.Fatalf("Inspect unreadable index = %v, want ErrUnavailable", err)
 	}
 }
+
+// TestRecoverCorruptRefusesUnreadableIndex proves an access failure is a refusal,
+// not a corruption verdict: an index this process cannot read is left in place.
+func TestRecoverCorruptRefusesUnreadableIndex(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	layout := paths.New(t.TempDir())
+	if err := os.MkdirAll(layout.IndexesDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(layout.IndexesDir(), sqliteindex.FileName)
+	if err := os.WriteFile(dbPath, []byte("unreadable, so its content is unknown"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
+
+	discarded, err := sqliteindex.RecoverCorrupt(layout)
+	if discarded || !errors.Is(err, sqliteindex.ErrUnavailable) {
+		t.Fatalf("RecoverCorrupt unreadable = (%v, %v), want (false, ErrUnavailable)", discarded, err)
+	}
+	if _, err := os.Lstat(dbPath); err != nil {
+		t.Fatalf("unreadable index removed: %v", err)
+	}
+}

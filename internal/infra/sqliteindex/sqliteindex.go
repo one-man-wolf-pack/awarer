@@ -112,6 +112,9 @@ var errReadOnlyIndex = errors.New("worktree index is read-only")
 // the schema is current, and clears any dead incomplete-scan markers left by an
 // interrupted run. The database file is created lazily on the first scan — not
 // at project init.
+//
+// Open never discards a corrupt file itself: it reports it as ErrCorrupt, and the
+// caller decides whether to recover it with RecoverCorrupt under collector exclusion.
 func Open(indexesDir string) (*Index, error) {
 	if err := os.MkdirAll(indexesDir, paths.DirPerm); err != nil {
 		return nil, fmt.Errorf("creating index directory: %w", err)
@@ -127,7 +130,20 @@ func Open(indexesDir string) (*Index, error) {
 
 	idx := &Index{db: db}
 	if err := idx.initWithRetry(); err != nil {
-		_ = db.Close()
+		// Close every handle before returning, so a caller that goes on to recover a
+		// corrupt index is never blocked (on Windows) by a connection still open here.
+		// A failed close is not confirmed release: the result is then unavailable,
+		// keeping both causes, so no caller reads a corruption verdict as permission
+		// to discard files a handle may still hold.
+		if cerr := closeDB(db); cerr != nil {
+			return nil, unconfirmedClose(err, cerr)
+		}
+		if isCorruptErr(err) {
+			// Tag only SQLite's own corruption verdict, keeping the original chain:
+			// callers decide recovery from ErrCorrupt alone, never from busy, permission
+			// or I/O failures, which stay untagged.
+			return nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
+		}
 		return nil, err
 	}
 	// init above (its BEGIN IMMEDIATE and schema DDL) creates the database and its
@@ -191,6 +207,35 @@ func isLockedErr(err error) bool {
 	return false
 }
 
+// closeDB closes a database handle. It is a variable only so tests can make the
+// close fail; production always uses (*sql.DB).Close.
+var closeDB = (*sql.DB).Close
+
+// unconfirmedClose reports that closing a handle failed after cause. The result is
+// ErrUnavailable with the close failure wrapped and cause kept as text: cause may be
+// a corruption or stale verdict, and wrapping it would let errors.Is still grant the
+// recovery that an unconfirmed release must not authorize.
+func unconfirmedClose(cause, closeErr error) error {
+	if cause == nil {
+		return fmt.Errorf("%w: closing the worktree index handle: %w", ErrUnavailable, closeErr)
+	}
+	return fmt.Errorf("%w: closing the worktree index handle: %w (after: %v)", ErrUnavailable, closeErr, cause)
+}
+
+// isCorruptErr reports whether err carries SQLite's verdict that the file is a
+// malformed database (SQLITE_CORRUPT) or not a database at all (SQLITE_NOTADB) — the
+// only content judgments that make the derived index discardable.
+func isCorruptErr(err error) bool {
+	var se *sqlitedriver.Error
+	if errors.As(err, &se) {
+		switch se.Code() & 0xff {
+		case sqlitelib.SQLITE_CORRUPT, sqlitelib.SQLITE_NOTADB:
+			return true
+		}
+	}
+	return false
+}
+
 // Inspect verifies the worktree index without modifying it, for "awa doctor",
 // opening it strictly read-only so it never rebuilds, migrates, or downgrades the
 // way Open may. It returns one of four outcomes for the caller to classify:
@@ -210,7 +255,7 @@ func isLockedErr(err error) bool {
 //   - ErrUnavailable — the index could not be accessed (busy/locked, permission, or
 //     I/O). This is not a content judgment, so it is NOT repairable: doctor must not
 //     delete an index it merely could not read.
-func Inspect(indexesDir string, strict bool) error {
+func Inspect(indexesDir string, strict bool) (err error) {
 	dbPath := filepath.Join(indexesDir, FileName)
 	if _, err := os.Stat(dbPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -225,7 +270,13 @@ func Inspect(indexesDir string, strict bool) error {
 		return classifyDBError(err)
 	}
 	db.SetMaxOpenConns(1)
-	defer func() { _ = db.Close() }()
+	// The verdict holds only once the handle is released: recovery removes files
+	// right after this returns, so a failed close turns any verdict into unavailable.
+	defer func() {
+		if cerr := closeDB(db); cerr != nil {
+			err = unconfirmedClose(err, cerr)
+		}
+	}()
 
 	// A local background context is deliberate here: Inspect issues only a few
 	// bounded single-row metadata/pragma queries (schema version, object shape,
@@ -432,6 +483,14 @@ type querier interface {
 // runs on q (the immediate-locked connection during init), so concurrent openers
 // cannot observe a half-built schema.
 func ensureSchema(ctx context.Context, q querier) error {
+	// A readable newer version wins over every shape judgment, exactly as in
+	// checkSchema: a newer awa may have changed the shape, and rebuilding because the
+	// shape differs would downgrade state it owns. An unreadable version (no or a
+	// differently shaped schema_meta) is left to the shape check below.
+	var stamped int
+	if err := q.QueryRowContext(ctx, "SELECT version FROM schema_meta WHERE id = 1").Scan(&stamped); err == nil && stamped > schemaVersion {
+		return fmt.Errorf("%w: version %d (this awa supports %d)", ErrSchemaTooNew, stamped, schemaVersion)
+	}
 	current, err := schemaMatches(ctx, q)
 	if err != nil {
 		return err
