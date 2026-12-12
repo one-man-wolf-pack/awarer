@@ -78,20 +78,59 @@ func acquireCollector(ctx context.Context, root, locksDir, name string, op Opera
 	return &Lease{root: root, locksDir: locksDir, name: name, rec: rec, state: LeaseAcquired, file: f}, nil
 }
 
+// createRaceAttempts bounds how many times one open may find the lock absent and then
+// lose its creation to another opener. Each loss means the file now exists, so the next
+// attempt opens it; only a name that keeps disappearing between the two steps — never
+// done by awa, which does not unlink this file — exhausts the bound.
+const createRaceAttempts = 3
+
 // openExclusiveFile opens (creating if absent) the collector lock file through the
 // no-follow directory descriptor. It prefers a writable descriptor so the diagnostic
 // record can be refreshed, but falls back to read-only if a leftover file is not
 // writable by this user: flock works on a read-only descriptor, and the record is
 // only advisory.
+//
+// Opening an existing file and creating an absent one are separate steps. A single
+// descriptor-relative O_CREAT open that loses the creation race to a concurrent opener
+// can fail with ENOENT on macOS although the name exists by then; the exclusive create
+// instead reports that loss as EEXIST, which proves another opener established the
+// file, so this open then takes that file rather than creating or replacing one.
 func openExclusiveFile(dir *os.File, name string) (*os.File, error) {
-	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(exclusiveLockPerm))
+	for attempt := 1; ; attempt++ {
+		f, err := openExistingExclusiveFile(dir, name)
+		if !errors.Is(err, unix.ENOENT) {
+			return f, err
+		}
+		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(exclusiveLockPerm))
+		switch {
+		case err == nil:
+			return os.NewFile(uintptr(fd), name), nil
+		case errors.Is(err, unix.EEXIST) && attempt < createRaceAttempts:
+			continue // another opener created it between the two steps: open theirs
+		case errors.Is(err, unix.EACCES) || errors.Is(err, unix.EROFS):
+			// The directory refuses a new file; it may still have gained one concurrently.
+			return openReadOnlyExclusiveFile(dir, name)
+		default:
+			return nil, err
+		}
+	}
+}
+
+// openExistingExclusiveFile opens the lock file only if it already exists, writable
+// if this user may write it and read-only otherwise.
+func openExistingExclusiveFile(dir *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err == nil {
 		return os.NewFile(uintptr(fd), name), nil
 	}
 	if !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EROFS) {
 		return nil, err
 	}
-	fd, err = unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	return openReadOnlyExclusiveFile(dir, name)
+}
+
+func openReadOnlyExclusiveFile(dir *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
