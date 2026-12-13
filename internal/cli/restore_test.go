@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -85,8 +86,19 @@ func TestRestorePreviewSucceedsAndApplyIsExplicit(t *testing.T) {
 	if code != int(ExitSuccess) {
 		t.Fatalf("preview exit = %d", code)
 	}
-	if !strings.Contains(stdout, "apply: awa restore --apply "+id) {
-		t.Errorf("preview does not name the exact apply command:\n%s", stdout)
+	// The copyable command keeps the explicit --root, and — run from outside the
+	// project — names the selection by its absolute path, which reads back the same.
+	wantApply := "apply: awa restore --root " + shellOperand(root) + " --apply " + id + " -- " + shellOperand(filepath.ToSlash(abs)) + "\n"
+	if runtime.GOOS == "windows" {
+		// Windows prints unquoted arguments only; a temp root that needs quoting there
+		// yields the instruction instead, which TestRestoreActionsOnWindows… pins.
+		wantApply = "apply: awa restore --root " + root + " --apply " + id + " -- " + filepath.ToSlash(abs) + "\n"
+		if !windowsPlainArg(root) || !windowsPlainArg(filepath.ToSlash(abs)) {
+			wantApply = "apply: not printed as a command ("
+		}
+	}
+	if !strings.Contains(stdout, wantApply) {
+		t.Errorf("preview does not name the exact apply command %q:\n%s", wantApply, stdout)
 	}
 	// The file is untouched by the preview.
 	if got := readWorktree(t, root, "generated/client/openapi.json"); got != "{\"v\":2}\n" {

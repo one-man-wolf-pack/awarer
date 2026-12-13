@@ -98,33 +98,48 @@ func parsePathFilters(rootAbs string, args []string) ([]worktree.RelPath, error)
 	if err != nil {
 		return nil, genericErrorf("determining current directory: %v", err)
 	}
-	rootClean := filepath.Clean(rootAbs)
 	var filters []worktree.RelPath
 	for _, arg := range args {
-		abs := arg
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(cwd, arg)
-		}
-		abs = filepath.Clean(abs)
-		relToRoot, err := filepath.Rel(rootClean, abs)
+		p, isRoot, err := normalizePathOperand(rootAbs, cwd, arg)
 		if err != nil {
-			return nil, usageErrorf("invalid path %q: %v", arg, err)
+			return nil, err
 		}
-		relToRoot = filepath.ToSlash(relToRoot)
-		if relToRoot == ".." || strings.HasPrefix(relToRoot, "../") {
-			return nil, usageErrorf("path %q is outside the project root %s", arg, rootClean)
-		}
-		if relToRoot == "." {
+		if isRoot {
 			// The root itself: equivalent to no filter, so do not narrow.
 			continue
-		}
-		p, err := worktree.ParseRelPath(relToRoot)
-		if err != nil {
-			return nil, usageErrorf("invalid path %q: %v", arg, err)
 		}
 		filters = append(filters, p)
 	}
 	return filters, nil
+}
+
+// normalizePathOperand resolves one path operand exactly as parsePathFilters does: from
+// cwd unless absolute, cleaned, and made project-relative. isRoot reports the project
+// root itself, which carries no path. It is shared with the restore renderer, which
+// proves a suggested operand reads back as the selected path before printing it.
+func normalizePathOperand(rootAbs, cwd, arg string) (p worktree.RelPath, isRoot bool, err error) {
+	rootClean := filepath.Clean(rootAbs)
+	abs := arg
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(cwd, arg)
+	}
+	abs = filepath.Clean(abs)
+	relToRoot, err := filepath.Rel(rootClean, abs)
+	if err != nil {
+		return worktree.RelPath{}, false, usageErrorf("invalid path %q: %v", arg, err)
+	}
+	relToRoot = filepath.ToSlash(relToRoot)
+	if relToRoot == ".." || strings.HasPrefix(relToRoot, "../") {
+		return worktree.RelPath{}, false, usageErrorf("path %q is outside the project root %s", arg, rootClean)
+	}
+	if relToRoot == "." {
+		return worktree.RelPath{}, true, nil
+	}
+	p, err = worktree.ParseRelPath(relToRoot)
+	if err != nil {
+		return worktree.RelPath{}, false, usageErrorf("invalid path %q: %v", arg, err)
+	}
+	return p, false, nil
 }
 
 // isNumericShortcut reports whether name is a "-N" range shortcut (e.g. "-2").

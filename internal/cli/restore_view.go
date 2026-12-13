@@ -26,8 +26,9 @@ const maxSampledPathsShown = 5
 // proven from and what it would do, and ends with the exact command that would do
 // it — using the resolved immutable id, never the moving reference the user typed,
 // so running the suggestion cannot act on a different state than the preview
-// described.
-func renderRestore(w *output.Writer, res apprestore.Result, td domainconfig.TimeDisplay) {
+// described. acts renders every suggested command for this invocation's directory,
+// overrides and selection (see restoreActions).
+func renderRestore(w *output.Writer, res apprestore.Result, td domainconfig.TimeDisplay, acts restoreActions) {
 	r := res.Result
 	src := r.Source()
 
@@ -51,11 +52,11 @@ func renderRestore(w *output.Writer, res apprestore.Result, td domainconfig.Time
 		// twice.
 		renderRestoreBlocked(w, r)
 		renderRestoreBoundary(w, r)
-		renderPreviewNext(w, r)
+		renderPreviewNext(w, r, acts)
 		return
 	}
 	renderRestoreBoundary(w, r)
-	renderApplyOutcome(w, res)
+	renderApplyOutcome(w, res, acts)
 }
 
 // sourceAgeSuffix renders when the source state was observed, when that is known.
@@ -136,25 +137,47 @@ func renderRestoreBoundary(w *output.Writer, r domrestore.ApplyResult) {
 	w.Diagnostic("note: ignored paths are outside awa evidence; restore never creates or deletes them")
 }
 
-// renderPreviewNext prints the exact apply command and the follow-ups. It always
-// spells the resolved immutable id, so the suggested command cannot silently act on
-// a state that moved after the preview.
-func renderPreviewNext(w *output.Writer, r domrestore.ApplyResult) {
-	if r.Counts().Unavailable() > 0 {
-		w.Line("apply: refused while any operation is blocked; resolve the reasons above or narrow the selection")
-		return
-	}
-	if r.Counts().Mutating() == 0 {
+// renderPreviewNext prints the inspection, apply and follow-up commands. Each spells
+// the resolved immutable id, so a suggestion cannot silently act on a state that moved
+// after the preview.
+//
+// The inspection comes first and is labelled for what it is: the recorded change from
+// the source to now over the same paths, the evidence a reader checks before applying.
+// It is not the restore's operation list — the counts above are — and restore acts on
+// it in reverse, which is why a deletion gets its own note: a path created after the
+// source is something restore removes when the source proves it was absent.
+//
+// Explanations go on their own note lines, never as a trailing "# ..." on a command:
+// not every shell treats that as a comment (cmd, PowerShell's own rules, zsh without
+// interactive comments), so a pasted line would carry it as arguments.
+func renderPreviewNext(w *output.Writer, r domrestore.ApplyResult, acts restoreActions) {
+	c := r.Counts()
+	if c.Unavailable() == 0 && c.Mutating() == 0 {
 		w.Line("apply: nothing to do; the selected paths already match this source")
 		return
 	}
-	w.Linef("apply: awa restore --apply %s%s", r.Source().CanonicalRef(), pathOperands(r.Selection()))
-	w.Linef("next:  awa checkpoint -m \"before restore\"   # optional: mark the current state first")
+	ref := r.Source().CanonicalRef()
+	if acts.inspectable(r.Boundary()) {
+		w.Linef("inspect: %s", acts.inspect(ref))
+		w.Diagnostic("note: inspect shows evidence to review — the changes since the source — not the restore plan; the counts above are the plan")
+	}
+	if n := c.DeleteFile + c.DeleteDirectory; n > 0 {
+		w.Diagnostic(fmt.Sprintf("note: restore would delete %d path(s) the source proves absent, including files created after it was recorded", n))
+	}
+	if c.Unavailable() > 0 {
+		w.Line("apply: refused while any operation is blocked; resolve the reasons above or narrow the selection")
+		return
+	}
+	w.Linef("apply: %s", acts.restore(ref))
+	if cp := acts.checkpoint(); cp != "" {
+		w.Linef("next:  %s", cp)
+		w.Diagnostic("note: next is optional; it marks the current state before the restore")
+	}
 }
 
 // renderApplyOutcome prints what an apply actually did, the immutable recovery
 // observation it can be undone from, and the exact inspection command.
-func renderApplyOutcome(w *output.Writer, res apprestore.Result) {
+func renderApplyOutcome(w *output.Writer, res apprestore.Result, acts restoreActions) {
 	r := res.Result
 	w.Linef("outcome: %s", r.Outcome())
 	if r.Outcome().Mutated() || r.Remaining() > 0 {
@@ -178,12 +201,16 @@ func renderApplyOutcome(w *output.Writer, res apprestore.Result) {
 	}
 	if res.RecoveryRef != "" {
 		w.Linef("recovery: %s", res.RecoveryRef)
-		w.Linef("undo:    awa restore --apply %s%s", res.RecoveryRef, pathOperands(r.Selection()))
+		// The undo keeps the selection as it was chosen. An --all undo is still bounded:
+		// a recovery observation proves only the paths this restore was going to change.
+		w.Linef("undo:    %s", acts.restore(res.RecoveryRef))
 		// Retention is a policy with an explicit override, so the line states the
 		// policy rather than promising a date awa cannot guarantee.
 		w.Diagnostic("note: the recovery observation is retained per [gc].keep_restores_for and can be reclaimed by an explicit 'awa gc --older-than'")
 	}
-	w.Linef("inspect: awa changes %s..now%s", r.Source().CanonicalRef(), pathOperands(r.Selection()))
+	if acts.inspectable(r.Boundary()) {
+		w.Linef("inspect: %s", acts.inspect(r.Source().CanonicalRef()))
+	}
 }
 
 func reasonList(reasons []domrestore.Reason) string {

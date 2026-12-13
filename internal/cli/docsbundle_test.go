@@ -185,16 +185,22 @@ func TestEveryLiveOperandKindRendersProseOnItsPage(t *testing.T) {
 	sites := 0
 
 	for _, c := range newRouter().commands {
-		want := map[operandKind]int{}
-		users := map[operandKind][]string{}
-		record := func(kind operandKind, label string) {
-			want[kind]++
-			users[kind] = append(users[kind], label)
+		// Keyed by the rendered sentence, since a command may state its own for a kind.
+		type site struct {
+			kind  operandKind
+			prose string
+		}
+		want := map[site]int{}
+		users := map[site][]string{}
+		record := func(command string, kind operandKind) {
+			s := site{kind, operandProse(command, kind.String())}
+			want[s]++
+			users[s] = append(users[s], "awa "+command)
 			sites++
 		}
-		record(c.operands, "awa "+c.name)
+		record(c.name, c.operands)
 		for _, sc := range c.subcommands {
-			record(sc.operands, "awa "+c.name+" "+sc.name)
+			record(c.name+" "+sc.name, sc.operands)
 		}
 
 		page, ok := bodies[commandDocPath(c.name)]
@@ -204,17 +210,16 @@ func TestEveryLiveOperandKindRendersProseOnItsPage(t *testing.T) {
 			t.Errorf("command %q has no generated page, so its terminator contract went unchecked", c.name)
 			continue
 		}
-		for kind, n := range want {
-			prose := operandProse(kind.String())
-			if prose == "" {
+		for s, n := range want {
+			if s.prose == "" {
 				t.Errorf("operand kind %q is reachable from %v but renders no prose; "+
-					"their generated pages would omit the terminator contract", kind, users[kind])
+					"their generated pages would omit the terminator contract", s.kind, users[s])
 				continue
 			}
-			if got := strings.Count(page, prose); got < n {
+			if got := strings.Count(page, s.prose); got < n {
 				t.Errorf("command page %q states the %q terminator contract %d time(s), want %d, "+
 					"one for each of %v; a writeOperandSection call site is not reaching the page",
-					c.name, kind, got, n, users[kind])
+					c.name, s.kind, got, n, users[s])
 			}
 		}
 	}

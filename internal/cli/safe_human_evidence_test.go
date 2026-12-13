@@ -273,7 +273,7 @@ func TestRestoreRendererEscapesPathsAndMessageKeepsExactJSONAndSelection(t *test
 	}
 
 	w, stdout, _ := newTestWriter()
-	renderRestore(w, res, domainconfig.TimeUTC)
+	renderRestore(w, res, domainconfig.TimeUTC, newRestoreActions(GlobalOptions{}, "/proj", "/proj", nil, sel))
 	out := stdout.String()
 	if strings.ContainsAny(out, "\x1b\u202e") {
 		t.Fatalf("renderRestore leaked raw control/bidi:\n%q", out)

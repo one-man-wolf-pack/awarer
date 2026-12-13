@@ -30,15 +30,27 @@ refuses and tells you which reason blocked which path.
 
 ```text
 awa restore <checkpoint-id> -- generated/client
-awa restore --apply <checkpoint-id> -- generated/client
 awa changes <checkpoint-id>..now -- generated/client
+awa restore --apply <checkpoint-id> -- generated/client
 ```
 
-The preview prints the exact apply command using the **resolved immutable id**,
-never the moving reference you typed, so running the suggestion cannot act on a
-state that moved in between. Human restore reports visibly escape line breaks,
-control characters, and explicit bidirectional-text controls in displayed paths
-and source messages; selection, mutation, and `--json` always use exact values.
+Paths after `--` are the restore selection, not an output filter. The preview's
+`inspect:` line is evidence to review — changes from the source to now over the
+same paths, which restore reverses — not the operation list; the counts are. It
+takes no `--all` and is omitted for a `restore:` source with `--all`. Restore
+also deletes a path the source proves absent, such as a file created after it;
+the preview notes how many.
+
+Printed commands name the **resolved immutable id**, keep `--all` or the paths
+(relative to your directory, absolute outside the project) and your `--root`,
+`--config` and trust mode, so pasted in the same shell they act on the same
+selection. If one cannot be printed exactly (on Windows: any argument needing
+quotes; `-name` becomes `./-name`), the line says what to run instead. A
+blocked preview prints no runnable `apply:`.
+
+Human restore reports visibly escape line breaks, control characters, and
+explicit bidirectional-text controls in displayed paths and source messages;
+selection, mutation, and `--json` always use exact values.
 
 ## Sources
 
@@ -75,7 +87,8 @@ A path *reached through* a symlink — which only exists when the project enable
 a no-follow descent, so it cannot act at a path whose components belong to a link's
 target: a change there is reported as `symlink-ancestor` instead of previewing as
 work that would fail. An unchanged path reached that way needs no mutation and is
-simply counted as already-matching scope.
+simply counted as already-matching scope. A create below a now-symlinked
+directory, at any depth, is `symlink-ancestor` too.
 
 Deletion needs positive proof: the path must be currently observed, the source
 must share the current scan policy (`policy-incompatible` otherwise), and the
@@ -98,6 +111,11 @@ A create checks the destination itself, without following links, while planning:
 a path the current policy hides but that exists on disk, or one below a hidden
 entry, is blocked as `ignored-boundary` in the preview instead of being
 overwritten.
+
+On Windows a file with the read-only attribute (not an ACL check) cannot be
+replaced by a file or link: the preview reports `path-conflict` and `--apply`
+refuses before writing. Its deletion, no-op or replacement by a directory is
+not refused, and restore never clears the attribute.
 
 Ignored paths are outside awa's evidence boundary. They are never restored and
 never deleted for being absent from a source manifest.
@@ -136,6 +154,9 @@ it may create — as an immutable **recovery observation**, and prints its
 recovery: restore:<operation-id>:before
 undo:    awa restore --apply restore:<operation-id>:before -- generated/client
 ```
+
+The undo keeps the apply's selection; an `--all` undo still reaches only the
+paths that record covers.
 
 Content is captured whatever the project's storage preferences are — including
 `[checkpoint] store_file_contents = false`, a file `[checkpoint]

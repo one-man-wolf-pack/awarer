@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -112,7 +113,8 @@ func runRestore(w *output.Writer, inv invocation) error {
 		}
 		what = "writing the restore document"
 	} else {
-		renderRestore(w, res, td)
+		cwd, cwdErr := os.Getwd()
+		renderRestore(w, res, td, newRestoreActions(inv.options, layout.Root(), cwd, cwdErr, selection))
 	}
 	// An undelivered report changes nothing the restore did: the applied or partial
 	// change and its recovery observation are named with the failure, and an outcome
@@ -301,12 +303,23 @@ func restoreOutcomeExit(res domrestore.ApplyResult) error {
 	case domrestore.OutcomeRefused:
 		return genericErrorf("restore refused: %s", joinReasons(res.Reasons()))
 	case domrestore.OutcomeConflict:
-		return genericErrorf("restore conflicted: the selected state changed after it was planned")
+		// A conflict changed nothing. Only a precondition mismatch means the worktree moved
+		// after planning; any other stop is named as itself rather than dressed up as a
+		// late change nobody made.
+		if onlyReason(res.Reasons(), domrestore.ReasonPreconditionMismatch) {
+			return genericErrorf("restore conflicted: the selected state changed after it was planned")
+		}
+		return genericErrorf("restore stopped before changing anything: %s", joinReasons(res.Reasons()))
 	case domrestore.OutcomePartial:
 		return genericErrorf("restore applied %d of %d operation(s) and stopped: %s", res.Completed(), res.Completed()+res.Remaining(), joinReasons(res.Reasons()))
 	default:
 		return genericErrorf("restore reported an unknown outcome")
 	}
+}
+
+// onlyReason reports whether reasons is exactly the one reason want.
+func onlyReason(reasons []domrestore.Reason, want domrestore.Reason) bool {
+	return len(reasons) == 1 && reasons[0] == want
 }
 
 func joinReasons(reasons []domrestore.Reason) string {
@@ -331,29 +344,12 @@ func selectionPaths(sel domrestore.Selection) []string {
 	return out
 }
 
-// pathOperands renders the "-- a b c" suffix of a suggested command, or the empty
-// string for an --all selection.
-//
-// Paths are shell-quoted when they need it. The suggested apply, undo, and inspect
-// lines exist to be copied, and a path holding a space would otherwise be pasted
-// back as two operands — silently selecting something the user never chose.
-func pathOperands(sel domrestore.Selection) string {
-	if sel.All() {
-		return ""
-	}
-	ps := selectionPaths(sel)
-	quoted := make([]string, len(ps))
-	for i, p := range ps {
-		quoted[i] = shellOperand(p)
-	}
-	return " -- " + strings.Join(quoted, " ")
-}
-
 // shellOperand renders one path so a shell passes it through as a single argument.
 // Ordinary paths are left bare — quoting everything would make the common
-// suggestion harder to read for no benefit.
+// suggestion harder to read for no benefit. A leading "=" is quoted too: zsh expands
+// a bare "=name" word to the path of command name.
 func shellOperand(p string) string {
-	if p != "" && !strings.ContainsAny(p, " \t\n\"'\\$`&|;<>()*?[]{}#~!") {
+	if p != "" && p[0] != '=' && !strings.ContainsAny(p, " \t\n\"'\\$`&|;<>()*?[]{}#~!") {
 		return p
 	}
 	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"

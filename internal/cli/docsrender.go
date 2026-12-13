@@ -214,7 +214,7 @@ func renderCommandPage(ref reference, c referenceCommand, topicPaths map[string]
 	d.para(mdProse(c.Summary) + ".")
 	writeUsageBlock(&d, c.Usage)
 
-	writeOperandSection(&d, 2, c.Operands)
+	writeOperandSection(&d, 2, c.Name, c.Operands)
 
 	writeGlobalOptionsSection(&d, 2, ref, c.Capabilities)
 	writeFlagsSection(&d, 2, c.Flags)
@@ -226,7 +226,7 @@ func renderCommandPage(ref reference, c referenceCommand, topicPaths map[string]
 			d.heading(3, "awa "+c.Name+" "+sc.Name)
 			d.para(mdProse(sc.Summary) + ".")
 			writeUsageBlock(&d, sc.Usage)
-			writeOperandSection(&d, 4, sc.Operands)
+			writeOperandSection(&d, 4, c.Name+" "+sc.Name, sc.Operands)
 			writeGlobalOptionsSection(&d, 4, ref, sc.Capabilities)
 			writeFlagsSection(&d, 4, sc.Flags)
 			writeExitNoteSection(&d, 4, sc.ExitNote)
@@ -265,13 +265,22 @@ func writeGlobalOptionsSection(d *docsBuilder, level int, ref reference, caps []
 // a reader is looking up what "-- something" does, and the sentences distinguish
 // path filters from a wrapped command line — the distinction a boolean lost.
 //
+// command is the command path ("restore", "run show"). The published kind stays the
+// machine fact; a command whose paths mean more than the kind's sentence says has its
+// own sentence here. Restore is the one: its tokens are the selection a mutation acts
+// on, not a filter over output, while it keeps the path-filter kind for how the tokens
+// are parsed and published.
+//
 // An unrecognized kind renders nothing rather than guessing; a drift test proves
 // every command page states its registry kind, so a new kind cannot ship silent.
-func operandProse(kind string) string {
+func operandProse(command, kind string) string {
 	switch kind {
 	case operandNone.String():
 		return "A token after `--` is a usage error: this command takes no operands."
 	case operandPathFilter.String():
+		if command == "restore" {
+			return "Tokens after `--` are the restore selection: the paths a preview reports on and that `--apply` writes, replaces or deletes — including deleting paths the source proves absent. They are resolved relative to your current directory and normalized to the project root. `--all` selects all proven restorable scope instead and cannot be combined with paths."
+		}
 		return "Tokens after `--` are path filters. They are resolved relative to your current directory and normalized to the project root, and they narrow the output only — they never create a partial state."
 	case operandWrappedCommand.String():
 		return "Tokens after `--` are the wrapped command and its arguments; awa passes them through unchanged."
@@ -284,8 +293,8 @@ func operandProse(kind string) string {
 // subcommands. A subcommand states its own: "awa run" takes a wrapped command line
 // while "awa run show" takes none, and a page that showed only the parent's would
 // document syntax the parser rejects.
-func writeOperandSection(d *docsBuilder, level int, kind string) {
-	prose := operandProse(kind)
+func writeOperandSection(d *docsBuilder, level int, command, kind string) {
+	prose := operandProse(command, kind)
 	if prose == "" {
 		return
 	}
