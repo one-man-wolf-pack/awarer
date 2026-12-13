@@ -398,6 +398,16 @@ func (sess *session) decide(path worktree.RelPath, src, cur worktree.ManifestRec
 		return observed, sess.blocked(path, current, desired, restore.ReasonSymlinkAncestor)
 	}
 
+	// A destination this host is already known to refuse is an obstacle the plan can
+	// name, not work that the commit would stop on partway: on Windows a regular file
+	// observed read-only cannot have a file or link renamed over it. The fact is the
+	// observed mode — no extra traversal, no permission prediction beyond it — and only
+	// replacement by rename depends on it; removal (deletion, or making way for a
+	// directory) is not refused for it, and an equal path never reached here.
+	if replacesByRename(current, desired) && fsx.Native.ReplaceRefusedByMode(os.FileMode(current.Mode()).Perm()) {
+		return observed, sess.blocked(path, current, desired, restore.ReasonPathConflict)
+	}
+
 	// A regular-file write needs bytes, and an entry hash proves identity, not
 	// recoverability. hash-only evidence and a blob the store no longer holds are
 	// both evidence gaps found without reading a single byte, so preview reports
@@ -434,6 +444,17 @@ func (sess *session) settleRemoval(op restore.PlannedOperation, reasons []restor
 func (sess *session) ready(op restore.PlannedOperation) {
 	sess.counts.Add(op)
 	sess.mutating++
+}
+
+// replacesByRename reports whether applying desired over current installs the new node
+// by renaming it onto an existing regular file — the shape a regular file or a link
+// takes over a regular file. A directory needs the file removed first, and a deletion
+// only removes it.
+func replacesByRename(current, desired restore.NodeState) bool {
+	if !current.Present() || current.Kind() != worktree.KindRegular || !desired.Present() {
+		return false
+	}
+	return desired.Kind() == worktree.KindRegular || desired.Kind() == worktree.KindSymlink
 }
 
 func verdictReason(verdict worktree.AbsenceVerdict, err error) (restore.Reason, bool, error) {

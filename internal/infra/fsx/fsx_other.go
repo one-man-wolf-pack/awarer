@@ -126,9 +126,21 @@ func StatNoFollowAt(root, rel string) error {
 
 // statNoFollowAt is StatNoFollowAt without the path check.
 func statNoFollowAt(root, rel string) error {
+	// The joined-path open below checks only the parent's final component, so a link
+	// two or more levels up would be followed silently: below it a missing name reads
+	// as absent and an existing one as a real node. The descriptor-relative platforms
+	// refuse that link at its own component; walking the existing ancestors with Lstat
+	// — the check a write here makes before creating anything — gives this fallback the
+	// same answer, so a caller asking "is this path absent?" learns that it is reached
+	// through a link instead.
+	if relDir, _ := splitRel(rel); relDir != "" {
+		if err := checkNoSymlinkPath(root, relDir); err != nil {
+			return err
+		}
+	}
 	// A root-level entry has no parent component below root; the joined path is the
 	// same either way here, so the shared helper is only consulted for its error
-	// classification on a symlinked or missing ancestor.
+	// classification on a missing or non-directory ancestor.
 	parent, err := openParentDirNoFollow(root, rel)
 	if err != nil {
 		return err
