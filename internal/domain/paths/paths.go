@@ -9,7 +9,6 @@ package paths
 import (
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Dir is the project-local state directory name.
@@ -126,65 +125,20 @@ func (l Layout) RequiredDirs() []string {
 	}
 }
 
-// evidenceDirNames are the awa-owned directories that hold recreatable local
-// evidence and runtime state, relative to the project root and in a stable order.
-// They are exactly what a reset removes.
-//
-// The set is deliberately expressed as the directories to REMOVE rather than as
-// ".awa", because .awa also holds state a reset must not touch: the private
-// config.toml layer and the awa-owned .gitignore guard. Telling a user to delete
-// .awa is telling them to delete their configuration, which is why every recovery
-// hint is built from this list instead of naming the parent.
-var evidenceDirNames = []string{
-	Dir + "/checkpoints",
-	Dir + "/runs",
-	Dir + "/restores",
-	Dir + "/store",
-	Dir + "/indexes",
-	Dir + "/locks",
-	Dir + "/logs",
+// IncompatibleEvidenceHint is the recovery sentence for a record whose format this
+// build has no reader for. Records from every public release this build supports are
+// readable, so such a record is normally intact evidence from a newer awa, not damage:
+// the action is a binary that reads it, and nothing needs to be deleted. Every surface
+// that skips or reports an incompatible record appends this same line.
+func IncompatibleEvidenceHint() string {
+	return "this awa does not read that format, normally written by a newer awa: use that or a newer binary; the record is kept and nothing needs deleting"
 }
 
-// EvidenceDirNames returns the root-relative directories a reset of local evidence
-// removes, in a stable order. The result is a copy.
-func EvidenceDirNames() []string {
-	return append([]string(nil), evidenceDirNames...)
-}
-
-// EvidenceDirs returns the absolute directories a reset of local evidence removes.
-func (l Layout) EvidenceDirs() []string {
-	out := make([]string, 0, len(evidenceDirNames))
-	for _, rel := range evidenceDirNames {
-		out = append(out, filepath.Join(l.root, filepath.FromSlash(rel)))
-	}
-	return out
-}
-
-// PreservedResetFiles returns the root-relative files a reset of local evidence must
-// leave byte-for-byte intact: shared and private configuration, ignore policy, and
-// the guard that keeps local evidence out of Git.
-func PreservedResetFiles() []string {
-	return []string{
-		SharedConfigFileName,
-		".awaignore",
-		ConfigRelPath,
-		Dir + "/" + GitignoreFileName,
-	}
-}
-
-// ResetEvidenceHint is the one recovery sentence every surface uses when local
-// evidence cannot be read. It is written to be followed literally, which is what
-// decides its contents: the paths are project-relative, so it says where to stand;
-// the locks directory is in the removal set, so it says to stop other awa processes
-// first, since deleting a live collector's or writer's lock invites a half-recreated
-// store; and it names the configuration that survives, so nobody reaches for the
-// parent directory. It stays one bounded line — the full procedure lives in
-// 'awa help install'.
-//
-// SharedConfigFileName is deliberately not mentioned: it sits outside Dir, so this
-// instruction cannot reach it and saying so would only pad the line.
-func ResetEvidenceHint() string {
-	return "to start fresh: stop other awa processes, then from the project root delete " +
-		strings.Join(EvidenceDirNames(), " ") +
-		" and run 'awa init' (keeps " + ConfigRelPath + ")"
+// UnreadableEvidenceHint is the recovery sentence for local evidence that cannot be
+// read for a reason that may be damage, a missing directory, or a newer format. It
+// points at the diagnosis rather than at a deletion: doctor names each record and
+// whether it is corrupt or merely incompatible, and destructive cleanup stays an
+// explicit operator decision that no hint makes for them.
+func UnreadableEvidenceHint() string {
+	return "run 'awa doctor' to inspect; a record in a newer format needs a newer awa, not deletion"
 }

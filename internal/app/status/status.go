@@ -391,7 +391,7 @@ func checkpointSubsystem(ctx context.Context, layout paths.Layout) (Subsystem, [
 	// collapse.
 	if ok, derr := projfs.DirExists(layout.CheckpointsDir()); derr == nil && !ok {
 		return apply(degradedVerdict(mustDegrade(evidence.ComponentCheckpoints, evidence.TokenStoreMissing,
-			"checkpoint store directory is missing; run awa doctor to inspect, or "+paths.ResetEvidenceHint())))
+			"checkpoint store directory is missing; run awa doctor to inspect")))
 	}
 
 	// Status reports counts plus the single canonical latest, so it asks the store to
@@ -448,7 +448,7 @@ func checkpointDegradationToken(s checkpoint.StoreState) evidence.DiagnosticToke
 // carrying the recovery hint. It is the single author of this message.
 func checkpointDegradedDetail(h checkpoint.CheckpointStoreHealth) string {
 	if h.Unreadable() == 0 {
-		return "checkpoint store could not be read; " + paths.ResetEvidenceHint()
+		return "checkpoint store could not be read; " + paths.UnreadableEvidenceHint()
 	}
 	parts := make([]string, 0, 2)
 	if obs := h.Incompatible(); obs > 0 {
@@ -457,8 +457,11 @@ func checkpointDegradedDetail(h checkpoint.CheckpointStoreHealth) string {
 	if corrupt := h.Unreadable() - h.Incompatible(); corrupt > 0 {
 		parts = append(parts, fmt.Sprintf("%d corrupt", corrupt))
 	}
-	return "checkpoint store is partially readable: " + strings.Join(parts, ", ") +
-		"; " + paths.ResetEvidenceHint()
+	hint := paths.UnreadableEvidenceHint()
+	if h.Unreadable() == h.Incompatible() {
+		hint = paths.IncompatibleEvidenceHint()
+	}
+	return "checkpoint store is partially readable: " + strings.Join(parts, ", ") + "; " + hint
 }
 
 // runCacheStatus reports the run-cache state by reading the run store. It counts every
@@ -470,7 +473,7 @@ func runCacheStatus(ctx context.Context, layout paths.Layout) (RunCacheStatus, [
 	// Distinguish an absent run store directory from a present-but-empty one.
 	if ok, derr := projfs.DirExists(layout.RunsDir()); derr == nil && !ok {
 		return applyRunVerdict(RunCacheStatus{}, degradedVerdict(mustDegrade(evidence.ComponentRuns, evidence.TokenStoreMissing,
-			"run store directory is missing; run awa doctor to inspect, or "+paths.ResetEvidenceHint())))
+			"run store directory is missing; run awa doctor to inspect")))
 	}
 
 	repo := runstore.New(layout, blake3hash.New())

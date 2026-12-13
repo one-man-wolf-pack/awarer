@@ -147,8 +147,13 @@ func TestStatusHumanIncompatibleWarns(t *testing.T) {
 	if strings.Contains(stdout, "checkpoints: none yet") {
 		t.Errorf("incompatible store printed 'none yet': %q", stdout)
 	}
-	if !strings.Contains(all, "partially readable") || !strings.Contains(all, "awa init") {
+	if !strings.Contains(all, "partially readable") || !strings.Contains(all, "newer awa") {
 		t.Errorf("status output missing recovery guidance: %q", all)
+	}
+	// An incompatible record is retained evidence a newer binary reads; the hint must
+	// never turn it into a reset recipe.
+	if strings.Contains(all, "awa init") || strings.Contains(all, "delete .awa") {
+		t.Errorf("status prescribes deleting incompatible evidence: %q", all)
 	}
 }
 

@@ -56,64 +56,26 @@ func TestConfigRelPath(t *testing.T) {
 	}
 }
 
-// TestResetGuidanceNeverDiscardsConfiguration is the guard behind every recovery
-// hint. The reset it describes is destructive and users follow it literally, so the
-// directories it names must not contain the configuration a reset is required to
-// preserve — naming `.awa` itself would silently delete the private config layer
-// along with the evidence.
-func TestResetGuidanceNeverDiscardsConfiguration(t *testing.T) {
-	l := New(string(filepath.Separator) + "project")
-	preserved := map[string]bool{}
-	for _, f := range PreservedResetFiles() {
-		preserved[filepath.Join(l.Root(), filepath.FromSlash(f))] = true
-	}
-	if len(preserved) != 4 {
-		t.Fatalf("PreservedResetFiles = %v, want the shared config, ignore file, local config, and git guard", PreservedResetFiles())
-	}
-
-	// No removed directory may be, or contain, a preserved file.
-	for _, dir := range l.EvidenceDirs() {
-		for p := range preserved {
-			if p == dir || strings.HasPrefix(p, dir+string(filepath.Separator)) {
-				t.Errorf("reset removes %s, which would take %s with it", dir, p)
+// TestEvidenceHintsNeverPrescribeDeletion is the guard behind every recovery hint.
+// Users and agents follow these lines literally, and the evidence they describe is
+// retained and protected across upgrades: an incompatible record needs a binary that
+// reads it, and unreadable state needs a diagnosis. Neither line may turn into a
+// reset recipe — deletion stays an explicit operator decision made elsewhere.
+func TestEvidenceHintsNeverPrescribeDeletion(t *testing.T) {
+	for name, hint := range map[string]string{
+		"incompatible": IncompatibleEvidenceHint(),
+		"unreadable":   UnreadableEvidenceHint(),
+	} {
+		for _, banned := range []string{"delete " + Dir, "rm ", "awa init", "start fresh", "reset"} {
+			if strings.Contains(hint, banned) {
+				t.Errorf("%s hint %q prescribes deletion (%q)", name, hint, banned)
 			}
 		}
-		if dir == l.AwaDir() {
-			t.Errorf("reset removes the whole state directory %s; it holds configuration that must survive", dir)
+		if !strings.Contains(hint, "newer awa") {
+			t.Errorf("%s hint %q does not name a newer awa as the answer to a newer format", name, hint)
 		}
 	}
-
-	// Every directory awa init creates must be reachable from the removal set, or a
-	// reset would leave evidence behind and the store would come back half-populated.
-	for _, req := range l.RequiredDirs() {
-		var covered bool
-		for _, dir := range l.EvidenceDirs() {
-			if req == dir || strings.HasPrefix(req, dir+string(filepath.Separator)) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			t.Errorf("init creates %s but no reset directory covers it", req)
-		}
-	}
-
-	// The sentence users actually read must name the preserved config and must not
-	// tell them to delete the state directory.
-	hint := ResetEvidenceHint()
-	if !strings.Contains(hint, ConfigRelPath) {
-		t.Errorf("reset hint %q does not say %s survives", hint, ConfigRelPath)
-	}
-	if strings.Contains(hint, "delete "+Dir+" ") || strings.HasSuffix(hint, "delete "+Dir) {
-		t.Errorf("reset hint tells the user to delete the whole state directory: %q", hint)
-	}
-	// The instruction is destructive and project-relative, and it removes the lock
-	// directory. Followed from the wrong directory it deletes nothing (or the wrong
-	// project); followed while another awa process holds a lock it can leave a
-	// half-recreated store. Both preconditions must travel with the paths.
-	for _, want := range []string{"project root", "stop other awa processes"} {
-		if !strings.Contains(hint, want) {
-			t.Errorf("reset hint %q omits the precondition %q", hint, want)
-		}
+	if !strings.Contains(UnreadableEvidenceHint(), "awa doctor") {
+		t.Errorf("unreadable hint %q does not point at awa doctor", UnreadableEvidenceHint())
 	}
 }

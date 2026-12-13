@@ -158,9 +158,9 @@ func runLog(w *output.Writer, inv invocation) error {
 	}
 	// Incompatible records are skipped, not fatal (a corrupt record would have failed
 	// the command upstream). Warn so a short log is never mistaken for a complete one,
-	// and point at recovery.
+	// and point at the binary that reads them.
 	if res.Skipped > 0 {
-		w.Diagnostic(fmt.Sprintf("warning: %d checkpoint(s) skipped (incompatible schema); %s", res.Skipped, paths.ResetEvidenceHint()))
+		w.Diagnostic(fmt.Sprintf("warning: %d checkpoint(s) skipped (incompatible schema); %s", res.Skipped, paths.IncompatibleEvidenceHint()))
 	}
 	switch {
 	case latest:
@@ -232,10 +232,10 @@ func runLogTimeline(w *output.Writer, inv invocation, layout paths.Layout, cfg d
 	// Incompatible checkpoints are skipped, not fatal (a corrupt one failed the
 	// command above). Warn so the full timeline is never mistaken for complete.
 	if res.Skipped > 0 {
-		w.Diagnostic(fmt.Sprintf("warning: %d checkpoint(s) skipped (incompatible schema); %s", res.Skipped, paths.ResetEvidenceHint()))
+		w.Diagnostic(fmt.Sprintf("warning: %d checkpoint(s) skipped (incompatible schema); %s", res.Skipped, paths.IncompatibleEvidenceHint()))
 	}
 	if res.SkippedRuns > 0 {
-		w.Diagnostic(fmt.Sprintf("warning: %d run(s) skipped (incompatible schema); %s", res.SkippedRuns, paths.ResetEvidenceHint()))
+		w.Diagnostic(fmt.Sprintf("warning: %d run(s) skipped (incompatible schema); %s", res.SkippedRuns, paths.IncompatibleEvidenceHint()))
 	}
 	// A genuine git failure left the timeline without commit boundaries the user expected
 	// from --all. The timeline still renders; warn so the missing separators are explained

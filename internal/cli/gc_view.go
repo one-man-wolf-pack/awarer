@@ -266,7 +266,7 @@ func byteAccountingWarning(res gcdom.GCResult) string {
 
 // blockedCause names what a state-action-blocked plan is actually blocked on, so the
 // line does not report an unreadable schema as damage. Both can hold at once, and
-// both need the same next step (inspect with doctor, then repair or reset), so they
+// both need the same next step (inspect with doctor before any explicit decision), so they
 // are named together rather than one silently standing in for the other.
 func blockedCause(plan gcdom.GCPlan) string {
 	var corrupt, incompatible bool

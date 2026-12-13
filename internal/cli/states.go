@@ -71,7 +71,7 @@ func classifyStateError(err error) error {
 	case errors.Is(err, runcache.ErrInvalidPrefix):
 		return usageErrorf("%v", err)
 	case errors.Is(err, state.ErrLatestUnreadable):
-		return stateActionErrorf("%v\ntry 'awa log -n 5' to see readable checkpoints, 'awa doctor' to inspect, or %s", err, paths.ResetEvidenceHint())
+		return stateActionErrorf("%v\ntry 'awa log -n 5' to see readable checkpoints; %s", err, paths.UnreadableEvidenceHint())
 	case errors.Is(err, state.ErrNoCheckpoints):
 		return notFoundErrorf("%v\nrun 'awa checkpoint' to record one first", err)
 	case errors.Is(err, runcache.ErrObservationUnavailable):

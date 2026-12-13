@@ -28,12 +28,12 @@ var (
 	// ErrIncompatibleFormat reports that a durable record declares a checkpoint schema
 	// this build does not speak. It is deliberately distinct from ErrCorruptStore: the
 	// record is intact and self-describing, awa simply has no reader for that shape, so
-	// the CLI can tell the user to reset local evidence rather than report damage.
+	// the CLI can point at a binary that reads it rather than report damage.
 	//
 	// It is an upgrade seam, not compatibility: awa never decodes such a record through
-	// another type. The record is retained —
-	// never a hit, a state reference, a timeline fact, or an automatic reclamation —
-	// until the user resets the store explicitly.
+	// another type. This build retains the record — never a hit, a state reference, a
+	// timeline fact, or an automatic reclamation — and only an explicit operator action
+	// removes it.
 	ErrIncompatibleFormat = errors.New("incompatible checkpoint schema")
 )
 

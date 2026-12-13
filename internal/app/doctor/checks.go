@@ -150,10 +150,10 @@ func (s *Service) checkOneCheckpoint(ctx context.Context, layout paths.Layout, r
 		// An incompatible schema is intact evidence this build has no reader for, not
 		// damage: report it distinctly (a stable code the user can act on) rather than as
 		// mysterious corruption. It is not repairable — awa does not migrate, decode, or
-		// quarantine such a record; the fix is an explicit reset of local evidence.
+		// quarantine such a record; the answer is a binary that reads it, not deletion.
 		if errors.Is(err, checkpoint.ErrIncompatibleFormat) {
 			rep.add(finding(doctor.CodeCheckpointIncompatibleFormat, doctor.SeverityError, doctor.SubsystemCheckpoints,
-				checkpointPath, id.Short(), err.Error()+"; "+paths.ResetEvidenceHint(), false))
+				checkpointPath, id.Short(), err.Error()+"; "+paths.IncompatibleEvidenceHint(), false))
 			return
 		}
 		rep.add(finding(doctor.CodeCheckpointCorrupt, doctor.SeverityError, doctor.SubsystemCheckpoints,
@@ -394,7 +394,7 @@ func (s *Service) checkRuns(ctx context.Context, layout paths.Layout, rep *repor
 				// store's error names the persisted and expected schema versions, so this
 				// detail forwards it instead of restating a boundary that moves.
 				rep.add(finding(doctor.CodeRunIncompatibleFormat, doctor.SeverityWarning, doctor.SubsystemRuns,
-					runPath, id.Short(), "never reused: "+err.Error(), false))
+					runPath, id.Short(), "never reused: "+err.Error()+"; "+paths.IncompatibleEvidenceHint(), false))
 			case errors.Is(err, runcache.ErrCorruptStore):
 				rep.add(finding(doctor.CodeRunCorrupt, doctor.SeverityError, doctor.SubsystemRuns,
 					runPath, id.Short(), "run entry is corrupt: "+err.Error(), false))
@@ -451,7 +451,7 @@ func (s *Service) checkRestores(ctx context.Context, layout paths.Layout, rep *r
 		if !f.Readable() {
 			if errors.Is(f.Err, restoredom.ErrIncompatibleRecoveryRecord) {
 				rep.add(finding(doctor.CodeRestoreRecoveryIncompatible, doctor.SeverityWarning, doctor.SubsystemRestores,
-					path, subject, "retained but not readable by this build: "+f.Err.Error(), false))
+					path, subject, "retained but not readable by this build: "+f.Err.Error()+"; "+paths.IncompatibleEvidenceHint(), false))
 				continue
 			}
 			rep.add(finding(doctor.CodeRestoreRecoveryCorrupt, doctor.SeverityError, doctor.SubsystemRestores,

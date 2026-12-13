@@ -335,9 +335,9 @@ func (p *planner) planRuns(commitCutoff time.Time, committedOK bool) error {
 				// this build simply has no reader for it — but it is just as undeletable. GC
 				// cannot demonstrate what a record it cannot decode references, so it can
 				// prove neither that the entry is disposable nor that the blob reachability
-				// set is complete without it. Retain it, suppress the sweep, and leave removal
-				// to the user's explicit reset (or `run rm` by id), exactly as for a record
-				// that will not parse.
+				// set is complete without it. Retain it, suppress the sweep, and leave any
+				// removal to an explicit operator decision (such as `run rm` by id), exactly as
+				// for a record that will not parse.
 				p.runReadFailed = true
 				p.add(gcdom.KindRun, gcdom.ReasonRunIncompatible, id.String(), runPath,
 					"run entry uses an incompatible metadata schema: "+err.Error(), gcdom.UnmeasuredBytes())
