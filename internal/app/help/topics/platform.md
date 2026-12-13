@@ -90,6 +90,27 @@ developed on.
 
 - paths in manifests and JSON are stored relative to the project root with `/`
   separators, on every platform.
+- on darwin, Linux, and FreeBSD a backslash is an ordinary filename character, not
+  a separator or an escape: a file such as `back\slash.txt` is scanned, recorded,
+  compared, keyed as a run input, and restored under exactly that name, and it is
+  never confused with `back/slash.txt`. Releases before this correction refused to
+  read such a name: a checkpoint failed with `fsx: rel must be a clean
+  slash-separated path within root`, `changes` listed it as `skipped:
+  read-error`, and a run over it was stored `not-reusable(skipped-inputs)`.
+  Nothing recorded before needs changing. Recording such a
+  name does not make it portable: on Windows a backslash is the separator. A
+  record read there keeps the name exactly as recorded, and a restore whose
+  selection, `--all` included, depends on it is refused before anything in the
+  worktree changes; the similarly spelled `/` path is never written in its place.
+  The same refusal covers any other recorded name Windows cannot address as
+  written: a reserved device name such as `CON`, a name holding `:`, `?`, `*` or
+  another character Windows forbids, or one ending in a dot or space.
+  The limit also applies to such a name already in a Windows worktree, which
+  NTFS can hold when it was created through an extended namespace (`\\?\`): awa
+  does not reach it that way, and never records another entry under its name. A
+  scan that selects it — a checkpoint, a comparison with the current worktree, a
+  run's input observation — stops with an error naming it. Rename it, or exclude
+  it from awa's scope; an excluded name is not checked.
 - case is preserved exactly in manifests and JSON. Manifests assume a
   case-sensitive filesystem; on a case-insensitive one, two paths that differ
   only by case map to a single file — awa does not detect that, so treat
