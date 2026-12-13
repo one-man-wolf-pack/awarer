@@ -119,10 +119,11 @@ Similar fields elsewhere state whether a set of paths is complete, truncated, or
 unavailable.
 
 Degraded evidence is reported as a complete assessment rather than as an error:
-`awa state resolve`, `awa state compare`, and `awa run show --json` exit 0 and
-name the situation with a closed reason token (for example `not-initialized`,
-`not-found`, `ambiguous-reference`, `permission-denied`). A degradation is always
-named that way rather than left for you to infer from what is missing.
+`awa state resolve` and `awa state compare` exit 0 and name the situation with a
+closed reason token (for example `not-initialized`, `not-found`,
+`ambiguous-reference`, `permission-denied`). A degradation is always named that
+way rather than left for you to infer from what is missing.
+`run show --json` uses them only in a found run's [document](integrations.md).
 
 `awa run explain --json` states what it established about the current key's
 entry in `exact_match.assessment`. `complete` means the lookup succeeded:

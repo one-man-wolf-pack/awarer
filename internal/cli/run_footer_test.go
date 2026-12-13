@@ -290,3 +290,89 @@ func TestRunFooterObservationLimitsSurviveDeliberateRecording(t *testing.T) {
 		}
 	}
 }
+
+// TestRunFooterSkippedCountAndSample shows the known skipped-input count and the
+// already-bounded escaped sample in every case, including when the summary row names
+// skipped-inputs, and states the uncovered remainder without inferring paths.
+func TestRunFooterSkippedCountAndSample(t *testing.T) {
+	samples := []runcache.SkippedSample{
+		{Path: "a.bin", Reason: "permission-denied"},
+		{Path: "evil\nrow", Reason: "read-error"},
+		{Path: "c.bin", Reason: "read-error"},
+		{Path: "d.bin", Reason: "read-error"},
+	}
+	cases := []struct {
+		name   string
+		reason runcache.MismatchReason
+		skip   runcache.SkippedSummary
+		want   []string
+		absent []string
+	}{
+		{"named reason", runcache.ReasonSkippedInputs, runcache.SkippedSummary{Count: 9, Samples: samples},
+			[]string{"not-reusable(skipped-inputs)", "warning: 9 input(s) skipped (not read)\n",
+				`skipped: a.bin (permission-denied), evil\nrow (read-error), c.bin (read-error) (+6 more)`},
+			[]string{"d.bin", "evil\nrow"}},
+		{"allowed", runcache.ReasonStdinNotKeyed, runcache.SkippedSummary{Count: 1, Allowed: true, Samples: samples[:1]},
+			[]string{"skipping permitted by --allow-skipped-inputs", "skipped: a.bin (permission-denied)\n"},
+			[]string{"more)", "reuse allowed"}},
+		{"no sample recorded", runcache.ReasonSkippedInputs, runcache.SkippedSummary{Count: 2},
+			[]string{"warning: 2 input(s) skipped (not read)"}, []string{"skipped: "}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := footerResult(t, mustReuse(t, runcache.ReuseRecordOnly, c.reason))
+			res.Execution.KeyInput.StdinMode = runcache.StdinPipe
+			if c.reason != runcache.ReasonStdinNotKeyed {
+				res.Execution.KeyInput.StdinMode = runcache.StdinNull
+			}
+			res.Execution.Skipped = c.skip
+			_, stderr := renderFooter(res, apprun.RunInlineDiagnosis{})
+			for _, w := range c.want {
+				if !strings.Contains(stderr, w) {
+					t.Errorf("footer missing %q:\n%s", w, stderr)
+				}
+			}
+			for _, a := range c.absent {
+				if strings.Contains(stderr, a) {
+					t.Errorf("footer has %q:\n%s", a, stderr)
+				}
+			}
+		})
+	}
+}
+
+// TestRunFooterStdinNotKeyedNamesObservedStdin explains stdin-not-keyed from the stdin
+// the run observed, without calling a character device a terminal, and adds nothing
+// for a keyed null stdin or a deliberate recording.
+func TestRunFooterStdinNotKeyedNamesObservedStdin(t *testing.T) {
+	cases := []struct {
+		name   string
+		reuse  runcache.ReuseState
+		mode   runcache.StdinMode
+		want   string
+		noNote bool
+	}{
+		{"pipe", mustReuse(t, runcache.ReuseRecordOnly, runcache.ReasonStdinNotKeyed), runcache.StdinPipe,
+			"note: stdin was piped or redirected, so its bytes are not part of the key; use --stdin null only if the command reads no input", false},
+		{"character device", mustReuse(t, runcache.ReuseRecordOnly, runcache.ReasonStdinNotKeyed), runcache.StdinTTY,
+			"note: stdin was an inherited character device under --allow-tty (a terminal, or a device such as /dev/null)", false},
+		{"null", mustReuse(t, runcache.ReuseReusable, ""), runcache.StdinNull, "", true},
+		{"deliberate recording", mustReuse(t, runcache.ReuseRecordOnly, runcache.ReasonRecordOnly), runcache.StdinPipe, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := footerResult(t, c.reuse)
+			res.Execution.KeyInput.StdinMode = c.mode
+			_, stderr := renderFooter(res, apprun.RunInlineDiagnosis{})
+			if c.noNote {
+				if strings.Contains(stderr, "note: stdin") {
+					t.Errorf("unexpected stdin note:\n%s", stderr)
+				}
+				return
+			}
+			if !strings.Contains(stderr, "not-reusable(stdin-not-keyed)") || !strings.Contains(stderr, c.want) {
+				t.Errorf("footer missing %q:\n%s", c.want, stderr)
+			}
+		})
+	}
+}

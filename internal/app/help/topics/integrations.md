@@ -55,6 +55,11 @@ reports presence, and integrity stays "unverified" until an explicit
 `--tail`/`--grep` read opens and hash-verifies that stream, which reports it
 "verified" (an unselected stream stays "unverified").
 
+Those provider reasons live inside a successful document. Failing to find the
+project or the run is not such an assessment: `run show` then exits 3 with empty
+stdout, and an ambiguous or invalid id, a corrupt or unreadable record, or an
+interruption keeps its own failure exit ([awa help exit-codes](exit-codes.md)).
+
 ## Provider versioning
 
 Provider versions are independent. `awa-state/v1` versions state identity; the

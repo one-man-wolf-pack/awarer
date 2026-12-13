@@ -220,12 +220,12 @@ awa config path
 
 ## The evidence looks unavailable rather than wrong
 
-For the provider surfaces (`awa state resolve`, `awa state compare`,
-`awa run show --json`), an unresolvable reference or an unreadable record is a
-*complete assessment*, not a failure: they exit 0 and name the situation with a
-closed reason token such as `not-initialized`, `not-found`,
-`ambiguous-reference`, `metadata-corrupt`, or `permission-denied`. Read the token
-rather than inferring from the exit code. A compare that is `incomparable` with
+For `awa state resolve`, `awa state compare`, and the states inside a successful
+`run show --json`, an unresolvable reference or unreadable record is a *complete
+assessment*: exit 0 with a closed reason token such as `not-initialized`,
+`not-found`, `ambiguous-reference`, `metadata-corrupt`, or `permission-denied`.
+Read the token, not the exit code. Failing to find or read the run itself, or to
+deliver its output, is an error. A compare that is `incomparable` with
 `absence-unproved` means one side cannot prove a path absent — it was excluded
 there, or the state predates recorded path coverage. See
 [awa help integrations](integrations.md).

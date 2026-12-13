@@ -31,7 +31,8 @@ overlap 1-6 (see "Wrapped children" below).
      'awa run log' for runs ('run ls' lists only runs reusable now)
 4    run 'awa config validate' — it names the layer and the key
 5    run 'awa doctor', then 'awa doctor --repair'; read the findings before
-     assuming damage
+     assuming damage; for a cached run with corrupt stored output, see
+     "A cached result that cannot be replayed" below
 6    another awa process holds the lock: retry, check [locks].timeout, or look
      for a stale-lock finding in 'awa doctor'
 130  nothing authoritative was published; re-run — but read the message first,
@@ -61,6 +62,18 @@ and two commands read the table more precisely than the one-line meanings above:
   for the exclusive collector lease is the ordinary case instead: it waits out
   `[locks].timeout` and exits 6. So neither "gc met a busy lock" nor "gc exited 0"
   implies anything was reclaimed.
+
+## A cached result that cannot be replayed
+
+When the cached run `awa run` selects has stored output that fails verification,
+it exits 5 without running the wrapped command (approved identity probes may
+already have run), names the run, and leaves the record in place. `awa doctor`
+reports it as `run-payload-corrupt`, which `--repair` cannot fix. When a fresh
+execution is appropriate, repeat the same invocation with `--refresh`: it
+bypasses replay and runs the command again, but does not repair the old record.
+`awa run show <id>` still shows its metadata; the corrupt stream itself is not
+promised readable. Removing it with `awa run rm <id>` is a separate, destructive
+choice that `--refresh` does not need.
 
 ## Interruption
 

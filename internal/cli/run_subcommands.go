@@ -267,6 +267,11 @@ func renderLsHuman(w *output.Writer, res apprun.LsResult, all, near bool, comman
 			w.Line(runHistoryHint(command))
 		}
 		renderUnassessed(w, res.Unassessed, td, now)
+		// The same windowed count the JSON carries. Under --all each corrupt record is
+		// already a listed row, so a separate warning would only repeat it.
+		if !all {
+			warnCorruptRuns(w, res.Corrupt)
+		}
 		emitPerformanceNotes(w, res.Performance)
 		return
 	}

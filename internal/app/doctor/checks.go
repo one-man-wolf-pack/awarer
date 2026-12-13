@@ -549,6 +549,18 @@ func (s *Service) checkRunPointers(repo *runstore.Repo, layout paths.Layout, rep
 	}
 }
 
+// replayPayloadNote states the operator's choices for a stored output stream that
+// fails verification. No repair covers it; if the run is the cached result a later
+// `awa run` would replay, that run fails until the same invocation is repeated with
+// --refresh, which executes afresh without repairing this record. Removing the record
+// is a separate destructive choice. It is limited to the stdout/stderr payloads,
+// the only ones a replay verifies.
+func replayPayloadNote(id runcache.RunID) string {
+	return "; doctor --repair cannot fix it. If awa run selects this cached result, it fails without running the wrapped command; " +
+		"repeating that invocation with --refresh executes it afresh but does not repair this record. " +
+		"Removing the record (awa run rm " + id.String() + ") is a separate destructive choice"
+}
+
 // verifyRunPayloads opens an entry's durable evidence through the store (which
 // verifies size and hash on open): the stdout and stderr payloads and the pre/post
 // observation manifests the entry claims to have. It reports any that fail to
@@ -557,14 +569,14 @@ func (s *Service) verifyRunPayloads(ctx context.Context, repo *runstore.Repo, en
 	healthy := true
 	if so, err := repo.OpenStdout(entry.ID); err != nil {
 		rep.add(finding(doctor.CodeRunPayloadCorrupt, doctor.SeverityError, doctor.SubsystemRuns,
-			runPath, entry.ID.Short(), "run stdout payload is corrupt: "+err.Error(), false))
+			runPath, entry.ID.Short(), "run stdout payload is corrupt: "+err.Error()+replayPayloadNote(entry.ID), false))
 		healthy = false
 	} else {
 		_ = so.Close()
 	}
 	if se, err := repo.OpenStderr(entry.ID); err != nil {
 		rep.add(finding(doctor.CodeRunPayloadCorrupt, doctor.SeverityError, doctor.SubsystemRuns,
-			runPath, entry.ID.Short(), "run stderr payload is corrupt: "+err.Error(), false))
+			runPath, entry.ID.Short(), "run stderr payload is corrupt: "+err.Error()+replayPayloadNote(entry.ID), false))
 		healthy = false
 	} else {
 		_ = se.Close()

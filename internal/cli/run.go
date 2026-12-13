@@ -697,6 +697,11 @@ func emitRunFooter(w *output.Writer, res apprun.Result, diag apprun.RunInlineDia
 	for _, line := range observationLimitLines(res, summaryReason(sum, res.Reuse), res.EffectDiagnosis != nil) {
 		w.Diagnostic(line)
 	}
+	if summaryReason(sum, res.Reuse) == runcache.ReasonStdinNotKeyed {
+		if why := stdinNotKeyedReason(res.Execution.KeyInput.StdinMode); why != "" {
+			w.Diagnostic("note: stdin " + why)
+		}
+	}
 	// Observed mutation is always a visible risk; the exact before/after compare joins
 	// it only when both observations were recorded. A clean run — reusable or
 	// deliberately non-reusable history — gets no compare, which would be empty noise.
@@ -776,6 +781,13 @@ func observationLimitLines(res apprun.Result, shown runcache.MismatchReason, eff
 			lines = append(lines, fmt.Sprintf("warning: %d input(s) skipped (not read); skipping permitted by --allow-skipped-inputs", s.Count))
 		case shown != runcache.ReasonSkippedInputs:
 			lines = append(lines, fmt.Sprintf("warning: %d input(s) skipped (not read); this run's observation is incomplete", s.Count))
+		default:
+			// The summary row already names skipped-inputs as the reason; only the
+			// count it cannot carry is added.
+			lines = append(lines, fmt.Sprintf("warning: %d input(s) skipped (not read)", s.Count))
+		}
+		if sample := skippedSampleText(s); sample != "" {
+			lines = append(lines, "skipped: "+sample)
 		}
 	}
 	if exec.Mutation.ScanFailed() && shown != exec.Mutation.Reason() {
@@ -785,6 +797,44 @@ func observationLimitLines(res apprun.Result, shown runcache.MismatchReason, eff
 		lines = append(lines, "warning: watched generated-output state could not be observed safely; its state after this run is unknown")
 	}
 	return lines
+}
+
+// maxHumanSkippedSamples bounds the skipped-input samples a human view prints. The
+// stored and JSON samples are already bounded; this is presentation only.
+const maxHumanSkippedSamples = 3
+
+// skippedSampleText renders the already-bounded skipped-input samples as
+// `path (reason), ...`, with the paths escaped and the uncovered remainder of the count
+// stated. It is empty when the observation carries no sample; it never infers one.
+func skippedSampleText(s runcache.SkippedSummary) string {
+	if len(s.Samples) == 0 {
+		return ""
+	}
+	n := min(len(s.Samples), maxHumanSkippedSamples)
+	parts := make([]string, 0, n)
+	for _, sm := range s.Samples[:n] {
+		parts = append(parts, humanFieldText(sm.Path)+" ("+humanFieldText(sm.Reason)+")")
+	}
+	text := strings.Join(parts, ", ")
+	if more := s.Count - n; more > 0 {
+		text += fmt.Sprintf(" (+%d more)", more)
+	}
+	return text
+}
+
+// stdinNotKeyedReason explains, from a stdin mode, why that stdin kept the invocation
+// out of the key, as a predicate of "stdin" each surface labels in its own layout. An
+// inherited character device is not proof of a terminal: /dev/null is one too. Null
+// stdin is keyed, so it has no reason.
+func stdinNotKeyedReason(mode runcache.StdinMode) string {
+	switch mode {
+	case runcache.StdinPipe:
+		return "was piped or redirected, so its bytes are not part of the key; use --stdin null only if the command reads no input"
+	case runcache.StdinTTY:
+		return "was an inherited character device under --allow-tty (a terminal, or a device such as /dev/null), so its input is not part of the key"
+	default:
+		return ""
+	}
 }
 
 // emitTruncationBanner writes a per-stream notice whenever a run's stored output is
@@ -1456,11 +1506,6 @@ type realClock struct{}
 
 func (realClock) Now() time.Time { return time.Now() }
 
-// hitMessage renders the cache-hit notice for human output.
-// classifyRunError maps a run failure to the right exit code: store corruption is
-// exit 5; an ambiguous prefix is a usage error; an unknown id or key is not-found;
-// an invalid config is a config error; a start failure or anything else is
-// generic.
 // envRequirementRefusal is run's exit-1 diagnostic for an unmet command environment
 // requirement: an awa failure of an execution precondition, distinct from invalid
 // configuration (4), invalid usage (2) and any child outcome. It names the declaration,
@@ -1534,12 +1579,25 @@ func exitPhrase(e runcache.ExitStatus, code int) string {
 	return fmt.Sprintf("exited %d", code)
 }
 
+// classifyRunError maps a run failure to the right exit code: an error the CLI already
+// classified keeps its code; store corruption is exit 5, with the operator's choices
+// added when it is a cached result that cannot be replayed; an ambiguous or invalid
+// prefix is a usage error; an unknown id or key is not-found; an invalid config is a
+// config error; a start failure or anything else is generic.
 func classifyRunError(err error) error {
 	if c := interruptError(err); c != nil {
 		return c
 	}
 	if coded := lockErrorCode(err); coded != nil {
 		return coded
+	}
+	// An error the CLI already classified (project discovery's not-found, for one)
+	// keeps its code; only its wrapping context is added to the message.
+	if coded, ok := errors.AsType[*codedError](err); ok {
+		return &codedError{code: coded.code, msg: err.Error()}
+	}
+	if replay, ok := errors.AsType[*apprun.ReplayPayloadError](err); ok {
+		return stateActionErrorf("%v\n%s", err, replayPayloadAction(replay.RunID))
 	}
 	switch {
 	case errors.Is(err, runcache.ErrCorruptStore), errors.Is(err, errWorktreeIndexOpen):
@@ -1567,6 +1625,18 @@ func classifyRunError(err error) error {
 		return configErrorf("%v", err)
 	}
 	return genericErrorf("%v", err)
+}
+
+// replayPayloadAction is the operator guidance for a cache entry whose stored output
+// failed verification when it was selected for replay. It states what did not happen,
+// that --refresh executes afresh without repairing the old record, and that removing
+// the record is a separate destructive choice. It is an instruction rather than a
+// reconstructed command: rebuilding the invocation could change its argv, cwd,
+// environment or overrides.
+func replayPayloadAction(id runcache.RunID) string {
+	return fmt.Sprintf("the cached result of run %s cannot be replayed: the wrapped command did not run and the record was left in place\n"+
+		"to execute the command afresh, repeat the original invocation with --refresh; that bypasses replay but does not repair the old record\n"+
+		"removing the record (awa run rm %s) is a separate destructive choice that --refresh does not need", id.Short(), id)
 }
 
 // --- JSON views ---

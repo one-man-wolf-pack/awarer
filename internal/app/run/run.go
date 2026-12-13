@@ -418,6 +418,9 @@ func (s *Service) Run(ctx context.Context, req Request) (res Result, err error) 
 			// same invariant: a missing or tampered payload is storage corruption, not
 			// a successful hit. The caller then replays the output it needs.
 			if err := s.verifyPayloads(entry); err != nil {
+				if errors.Is(err, runcache.ErrCorruptStore) {
+					err = &ReplayPayloadError{RunID: entry.ID, Err: err}
+				}
 				return Result{}, err
 			}
 			return Result{
@@ -686,6 +689,21 @@ func (s *Service) execute(ctx context.Context, req Request, kc keyContext) (Resu
 	res.Written = publishPointer
 	return res, nil
 }
+
+// ReplayPayloadError reports that the entry a cache lookup selected for replay failed
+// the stored stdout or stderr integrity verification. Nothing was replayed, the
+// wrapped command did not run (approved identity probes may already have), and the
+// record was left in place. It unwraps to the store's corruption
+// error, so its exit classification is unchanged; it only carries the known run
+// identity to the consumer that names the operator's choices.
+type ReplayPayloadError struct {
+	RunID runcache.RunID
+	Err   error
+}
+
+func (e *ReplayPayloadError) Error() string { return e.Err.Error() }
+
+func (e *ReplayPayloadError) Unwrap() error { return e.Err }
 
 // verifyPayloads confirms both of a hit entry's stored output streams match their
 // recorded hashes, by opening each through the store (which verifies before

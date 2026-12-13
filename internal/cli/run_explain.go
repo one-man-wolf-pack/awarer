@@ -220,7 +220,7 @@ func runRunExplain(w *output.Writer, inv invocation) error {
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
-	renderExplain(w, res, reqOrigin, td, time.Now())
+	renderExplain(w, res, reqOrigin, mode == apprun.ModeCommand, td, time.Now())
 	emitPerformanceNotes(w, res.Performance)
 	return nil
 }
@@ -382,10 +382,25 @@ func exactView(m apprun.ExactMatch) explainExactDoc {
 // at "awa changes" for path-level detail when the input tree differs. Times use
 // the shared FormatTime policy (td/now) so explain matches run ls/log and the
 // footer rather than emitting its own local timestamp form.
-func renderExplain(w *output.Writer, res apprun.ExplainResult, requirementOrigin domainconfig.Layer, td domainconfig.TimeDisplay, now time.Time) {
+func renderExplain(w *output.Writer, res apprun.ExplainResult, requirementOrigin domainconfig.Layer, stdinObserved bool, td domainconfig.TimeDisplay, now time.Time) {
 	w.Linef("cache:  %s", res.Outcome)
 	if res.Reason != "" {
 		w.Linef("reason: %s", humanReason(res.Reason))
+	}
+	if res.Reason == string(runcache.ReasonStdinNotKeyed) || res.Reason == apprun.ReasonTTYNotKeyed {
+		if why := stdinNotKeyedReason(res.Subject.KeyInput.StdinMode); why != "" {
+			w.Linef("stdin:  %s (%s)", why, stdinSource(stdinObserved))
+		}
+	}
+	if s := res.Subject.Skipped; s.Count > 0 {
+		line := fmt.Sprintf("skipped: %d input(s) not read", s.Count)
+		if s.Allowed {
+			line += "; skipping permitted by --allow-skipped-inputs"
+		}
+		w.Line(line)
+		if sample := skippedSampleText(s); sample != "" {
+			w.Line("    " + sample)
+		}
 	}
 	if res.Outcome == apprun.OutcomeRefused {
 		w.Line("key:    unavailable (awa run refuses before keying)")
@@ -463,6 +478,16 @@ func renderExplain(w *output.Writer, res apprun.ExplainResult, requirementOrigin
 	}
 
 	emitExplainWarnings(w, res.Warnings)
+}
+
+// stdinSource says where explain's stdin mode came from: a command-mode explain
+// observes its own stdin, which a later run does not share; --last and --from-run
+// restore the stored run's mode.
+func stdinSource(observed bool) string {
+	if observed {
+		return "observed on this explain's own stdin; a later awa run observes its own"
+	}
+	return "restored from the stored run"
 }
 
 // renderEnvRequirement prints the selected command environment requirement beside the

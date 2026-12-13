@@ -134,6 +134,11 @@ awa run explain --stdin null -- <command> # the key and decision, without runnin
 `--stdin null` in that last line fits only a command that does not read stdin;
 for one that does, drop it, as for the run itself.
 
+Explain's `tty-not-keyed` means its stdin model classified an inherited
+character device under `--allow-tty` (a terminal, or e.g. `/dev/null`); it does
+not prove an interactive terminal. `awa run` and stored runs report the same
+unkeyed stdin as `stdin-not-keyed`, as they do piped input.
+
 The ordinary reason tokens are listed in [awa help run](run.md), validation and
 identity-probe ones in [awa help validation](validation.md). Read them per
 command.

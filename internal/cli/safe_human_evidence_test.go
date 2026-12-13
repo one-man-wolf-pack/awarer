@@ -524,7 +524,7 @@ func TestRunInspectionRenderersEscapeCWDScopeChangedSampleAndValidationDirs(t *t
 		t.Errorf("emitCacheDiagnosis missing escaped hint suggestion:\n%s", diagOut)
 	}
 	wExp, outExp, _ := newTestWriter()
-	renderExplain(wExp, apprun.ExplainResult{Outcome: apprun.OutcomeMiss, Candidates: []apprun.RunReuseCandidate{cand}}, domainconfig.Layer(0), domainconfig.TimeUTC, now)
+	renderExplain(wExp, apprun.ExplainResult{Outcome: apprun.OutcomeMiss, Candidates: []apprun.RunReuseCandidate{cand}}, domainconfig.Layer(0), true, domainconfig.TimeUTC, now)
 	if strings.ContainsAny(outExp.String(), "\x1b\u202e") || !strings.Contains(outExp.String(), `    hint: evil\n\x1b[31m\u202e/dist/ looks like generated build output.`) {
 		t.Errorf("renderExplain leaked or missed escaped hint:\n%s", outExp.String())
 	}

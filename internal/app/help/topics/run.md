@@ -111,8 +111,8 @@ the other flags change execution or caching:
 ## Stdin
 
 A terminal or the null device gives the command no input. `--allow-tty` passes
-the terminal, and piped or redirected input is passed through; both are unkeyed,
-so the run is not reusable (`stdin-not-keyed`).
+either through, and piped or redirected input is passed through; both are
+unkeyed, so the run is not reusable (`stdin-not-keyed`).
 
 `--stdin null` gives the command EOF whatever awa's input is, and keys the run
 as if its input were the null device. Use it only when the command reads no

@@ -748,6 +748,11 @@ func expectedReadFailure(err error) bool {
 	return isPathErr || errors.Is(err, runcache.ErrCorruptStore)
 }
 
+// ReasonTTYNotKeyed is explain's reason for an unkeyed stdin its model classified as
+// an inherited character device under --allow-tty; awa run and stored runs name the
+// same case stdin-not-keyed.
+const ReasonTTYNotKeyed = "tty-not-keyed"
+
 // policyOutcome maps a cacheability reason to the explain outcome and reason. An
 // unkeyed stdin is reported as tty-not-keyed when the stdin is an inherited TTY, and
 // stdin-not-keyed otherwise, so the explanation names the actual cause.
@@ -761,7 +766,7 @@ func policyOutcome(reason string, stdin runcache.StdinMode) (Outcome, string) {
 		return OutcomeUncached, "skipped-inputs"
 	case "stdin-not-keyed":
 		if stdin == runcache.StdinTTY {
-			return OutcomeUncached, "tty-not-keyed"
+			return OutcomeUncached, ReasonTTYNotKeyed
 		}
 		return OutcomeUncached, "stdin-not-keyed"
 	default:

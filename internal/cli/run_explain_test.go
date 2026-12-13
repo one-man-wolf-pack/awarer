@@ -241,7 +241,7 @@ func TestExplainExactMatchProjectsUnknownFactsAsNull(t *testing.T) {
 			}
 
 			var stdout, stderr bytes.Buffer
-			renderExplain(output.New(&stdout, &stderr), res, domainconfig.LayerDefault, domainconfig.TimeRelative, time.Unix(0, 0))
+			renderExplain(output.New(&stdout, &stderr), res, domainconfig.LayerDefault, true, domainconfig.TimeRelative, time.Unix(0, 0))
 			var got string
 			for line := range strings.Lines(stdout.String()) {
 				if strings.HasPrefix(line, "exact match:") {
@@ -252,5 +252,49 @@ func TestExplainExactMatchProjectsUnknownFactsAsNull(t *testing.T) {
 				t.Errorf("human exact line = %q, want %q", got, c.human)
 			}
 		})
+	}
+}
+
+// TestRenderExplainSkippedAndStdin renders explain's known skipped-input facts and
+// the source of its stdin model for both unkeyed-stdin tokens, keeping each token.
+func TestRenderExplainSkippedAndStdin(t *testing.T) {
+	render := func(res apprun.ExplainResult, observed bool) string {
+		var stdout, stderr bytes.Buffer
+		renderExplain(output.New(&stdout, &stderr), res, domainconfig.LayerDefault, observed, domainconfig.TimeRelative, time.Unix(0, 0))
+		return stdout.String()
+	}
+
+	skipped := apprun.ExplainResult{Outcome: apprun.OutcomeUncached, Reason: "skipped-inputs", Subject: apprun.ExplainSubject{
+		Skipped: runcache.SkippedSummary{Count: 5, Samples: []runcache.SkippedSample{{Path: "locked.db", Reason: "permission-denied"}}},
+	}}
+	out := render(skipped, true)
+	for _, want := range []string{"reason: skipped inputs\n", "skipped: 5 input(s) not read\n", "    locked.db (permission-denied) (+4 more)\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("skipped explain missing %q:\n%s", want, out)
+		}
+	}
+	skipped.Subject.Skipped.Allowed = true
+	skipped.Outcome, skipped.Reason = apprun.OutcomeMiss, ""
+	if out := render(skipped, true); !strings.Contains(out, "skipped: 5 input(s) not read; skipping permitted by --allow-skipped-inputs\n") ||
+		strings.Contains(out, "reusable") {
+		t.Errorf("allowed skip explain:\n%s", out)
+	}
+
+	tty := apprun.ExplainResult{Outcome: apprun.OutcomeUncached, Reason: "tty-not-keyed",
+		Subject: apprun.ExplainSubject{KeyInput: runcache.KeyInput{StdinMode: runcache.StdinTTY}}}
+	out = render(tty, true)
+	if !strings.Contains(out, "reason: tty not keyed\n") ||
+		!strings.Contains(out, "stdin:  was an inherited character device under --allow-tty (a terminal, or a device such as /dev/null)") ||
+		!strings.Contains(out, "(observed on this explain's own stdin; a later awa run observes its own)") {
+		t.Errorf("tty explain:\n%s", out)
+	}
+	pipe := apprun.ExplainResult{Outcome: apprun.OutcomeUncached, Reason: "stdin-not-keyed",
+		Subject: apprun.ExplainSubject{KeyInput: runcache.KeyInput{StdinMode: runcache.StdinPipe}}}
+	if out := render(pipe, false); !strings.Contains(out, "stdin:  was piped or redirected") ||
+		!strings.Contains(out, "(restored from the stored run)") {
+		t.Errorf("stored pipe explain:\n%s", out)
+	}
+	if out := render(apprun.ExplainResult{Outcome: apprun.OutcomeMiss}, true); strings.Contains(out, "stdin:") || strings.Contains(out, "skipped:") {
+		t.Errorf("plain miss renders stdin/skipped lines:\n%s", out)
 	}
 }
