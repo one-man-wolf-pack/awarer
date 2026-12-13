@@ -74,6 +74,12 @@ func OpenNoFollowAt(root, rel string) (*os.File, error) {
 	if err := checkRel(rel); err != nil {
 		return nil, err
 	}
+	return openNoFollowAt(root, rel)
+}
+
+// openNoFollowAt is OpenNoFollowAt without the path check, for a caller that has
+// applied its own rule (the store's or the native worktree's) to rel.
+func openNoFollowAt(root, rel string) (*os.File, error) {
 	cur, err := unix.Open(root, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}
@@ -248,7 +254,12 @@ func StatNoFollowAt(root, rel string) error {
 	if err := checkRel(rel); err != nil {
 		return err
 	}
-	parent, err := OpenParentDirNoFollow(root, rel)
+	return statNoFollowAt(root, rel)
+}
+
+// statNoFollowAt is StatNoFollowAt without the path check.
+func statNoFollowAt(root, rel string) error {
+	parent, err := openParentDirNoFollow(root, rel)
 	if err != nil {
 		// A missing ancestor (e.g. a concurrently GC-removed entry directory) surfaces as
 		// os.ErrNotExist so the caller maps it to a calm "missing", not "unreadable".
@@ -312,6 +323,11 @@ func MkdirAllNoFollow(root, relDir string, perm os.FileMode) (*os.File, error) {
 	if err := checkRel(relDir); err != nil {
 		return nil, err
 	}
+	return mkdirAllNoFollow(root, relDir, perm)
+}
+
+// mkdirAllNoFollow is MkdirAllNoFollow without the path check.
+func mkdirAllNoFollow(root, relDir string, perm os.FileMode) (*os.File, error) {
 	cur, err := unix.Open(root, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}
@@ -330,6 +346,11 @@ func MkdirAllAt(dir *os.File, relDir string, perm os.FileMode) (*os.File, error)
 	if err := checkRel(relDir); err != nil {
 		return nil, err
 	}
+	return mkdirAllAt(dir, relDir, perm)
+}
+
+// mkdirAllAt is MkdirAllAt without the path check.
+func mkdirAllAt(dir *os.File, relDir string, perm os.FileMode) (*os.File, error) {
 	cur, err := unix.Dup(int(dir.Fd()))
 	if err != nil {
 		return nil, &os.PathError{Op: "dup", Path: dir.Name(), Err: err}
@@ -416,6 +437,11 @@ func RenameAt(oldDir *os.File, oldName string, newDir *os.File, newName string) 
 	if err := checkLeafName(newName); err != nil {
 		return err
 	}
+	return renameAt(oldDir, oldName, newDir, newName)
+}
+
+// renameAt is RenameAt without the name checks.
+func renameAt(oldDir *os.File, oldName string, newDir *os.File, newName string) error {
 	if err := unix.Renameat(int(oldDir.Fd()), oldName, int(newDir.Fd()), newName); err != nil {
 		return &os.LinkError{Op: "renameat", Old: oldName, New: newName, Err: err}
 	}
@@ -433,6 +459,11 @@ func OpenFileAt(dir *os.File, name string) (*os.File, error) {
 	if err := checkLeafName(name); err != nil {
 		return nil, err
 	}
+	return openFileAt(dir, name)
+}
+
+// openFileAt is OpenFileAt without the name check.
+func openFileAt(dir *os.File, name string) (*os.File, error) {
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		if errors.Is(err, unix.ENOENT) {
@@ -449,6 +480,11 @@ func RemoveAt(dir *os.File, name string) error {
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
+	return removeAt(dir, name)
+}
+
+// removeAt is RemoveAt without the name check.
+func removeAt(dir *os.File, name string) error {
 	if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
 		return &os.PathError{Op: "unlinkat", Path: name, Err: err}
 	}
@@ -465,6 +501,11 @@ func RemoveDirAt(dir *os.File, name string) error {
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
+	return removeDirAt(dir, name)
+}
+
+// removeDirAt is RemoveDirAt without the name check.
+func removeDirAt(dir *os.File, name string) error {
 	if err := unix.Unlinkat(int(dir.Fd()), name, unix.AT_REMOVEDIR); err != nil {
 		return &os.PathError{Op: "unlinkat", Path: name, Err: err}
 	}
@@ -538,6 +579,11 @@ func ReadlinkAt(dir *os.File, name string) (string, error) {
 	if err := checkLeafName(name); err != nil {
 		return "", err
 	}
+	return readlinkAt(dir, name)
+}
+
+// readlinkAt is ReadlinkAt without the name check.
+func readlinkAt(dir *os.File, name string) (string, error) {
 	buf := make([]byte, 4096)
 	for {
 		n, err := unix.Readlinkat(int(dir.Fd()), name, buf)

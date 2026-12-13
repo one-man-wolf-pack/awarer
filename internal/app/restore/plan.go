@@ -302,6 +302,9 @@ func (sess *session) decide(path worktree.RelPath, src, cur worktree.ManifestRec
 	if sess.scopeStream != nil && !inScope {
 		return observed, nil
 	}
+	if err := checkRepresentable(path); err != nil {
+		return observed, err
+	}
 	sess.markSelectionSeen(path)
 
 	desiredNode, reason, ok := entryNode(src)
@@ -449,10 +452,32 @@ func verdictReason(verdict worktree.AbsenceVerdict, err error) (restore.Reason, 
 	}
 }
 
+// checkRepresentable refuses a selected path this host cannot address as recorded —
+// on Windows a backslash a Unix producer kept inside a name, a drive spelling, a
+// reserved device name, or a name the platform would shorten — since acting on it
+// would reach a different path or none. The refusal ends planning, before any
+// recovery is published or the worktree is touched, rather than approximating the
+// selection. The evidence itself is valid; only this host cannot restore it.
+func checkRepresentable(path worktree.RelPath) error {
+	err := fsx.Native.CheckRel(path.String())
+	if err == nil {
+		return nil
+	}
+	problem := "is not a name this platform can address"
+	var ne *fsx.NativeNameError
+	if errors.As(err, &ne) {
+		problem = fmt.Sprintf("has component %q that %s", ne.Name, ne.Problem)
+	}
+	return fmt.Errorf("%w: %q %s; restore it where that name is legal", errUnrepresentablePath, path.String(), problem)
+}
+
+// errUnrepresentablePath is the refusal checkRepresentable reports.
+var errUnrepresentablePath = errors.New("restore refused: this platform cannot represent a selected source path as recorded")
+
 // The filtered current scan cannot prove a create's destination absent: an
 // excluded file there would be overwritten, so the destination is checked on disk.
 func (sess *session) currentAbsence(path worktree.RelPath) (restore.Reason, bool, error) {
-	err := fsx.StatNoFollowAt(sess.root, path.String())
+	err := fsx.Native.StatNoFollowAt(sess.root, path.String())
 	switch {
 	case err == nil:
 		return restore.ReasonIgnoredBoundary, true, nil
@@ -551,7 +576,7 @@ func (sess *session) explainEmptySelections() error {
 			}
 			continue
 		}
-		err := fsx.StatNoFollowAt(layout.Root(), sel.String())
+		err := fsx.Native.StatNoFollowAt(layout.Root(), sel.String())
 		switch {
 		case err == nil:
 			// It is there, and neither observation recorded it: the only way that

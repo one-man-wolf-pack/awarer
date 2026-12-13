@@ -189,3 +189,37 @@ func TestBuildStatRejectsOmissionMismatch(t *testing.T) {
 		t.Fatalf("consistent stat rejected: %v", err)
 	}
 }
+
+// TestDecodeKeepsARecordedBackslashOnEveryHost proves entry, skipped and traversal
+// paths decode to their exact recorded spelling, whatever the reading host's
+// separator, and that the existing integrity checks still apply to them.
+func TestDecodeKeepsARecordedBackslashOnEveryHost(t *testing.T) {
+	h := hasher(t)
+	e := regular(t, h, "plain.txt", "x")
+	doc := manifestjsonl.EncodeEntry(e)
+	doc.Path = `d\e/back\slash.txt`
+	doc.Traversal = &manifestjsonl.TraversalDoc{SourcePath: `link\name`, Depth: 1}
+	got, err := manifestjsonl.DecodeEntry(doc)
+	if err != nil {
+		t.Fatalf("DecodeEntry: %v", err)
+	}
+	if got.Path.String() != `d\e/back\slash.txt` || got.Traversal.SourcePath.String() != `link\name` {
+		t.Errorf("decoded path %q traversal %q, want the recorded spellings", got.Path, got.Traversal.SourcePath)
+	}
+	if again := manifestjsonl.EncodeEntry(got); again.Path != doc.Path {
+		t.Errorf("re-encoded path %q, want %q", again.Path, doc.Path)
+	}
+
+	skip := manifestjsonl.SkippedDoc{Path: `s\p`, Kind: "special", Reason: "special-file", CtimeNs: i64ptr(0), Dev: u64ptr(0), Ino: u64ptr(0), Nlink: u64ptr(0)}
+	sk, err := manifestjsonl.DecodeSkipped(skip)
+	if err != nil || sk.Path.String() != `s\p` {
+		t.Errorf("DecodeSkipped = %q, %v; want the recorded spelling", sk.Path, err)
+	}
+
+	for _, bad := range []string{`/abs\x`, `..\x/../..`, "", `d\e//f`, `./d\e`, "d\x00e"} {
+		doc.Path = bad
+		if _, err := manifestjsonl.DecodeEntry(doc); err == nil {
+			t.Errorf("DecodeEntry accepted malformed path %q", bad)
+		}
+	}
+}

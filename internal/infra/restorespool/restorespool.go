@@ -363,7 +363,7 @@ func decodeOperation(data []byte) (restore.PlannedOperation, error) {
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return restore.PlannedOperation{}, fmt.Errorf("unexpected trailing data")
 	}
-	path, err := worktree.ParseRelPath(doc.Path)
+	path, err := worktree.ParseRecordedRelPath(doc.Path)
 	if err != nil {
 		return restore.PlannedOperation{}, err
 	}

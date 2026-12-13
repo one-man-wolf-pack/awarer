@@ -14,6 +14,7 @@ package worktreefs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -223,6 +224,9 @@ func (w *walk) base(absPath string, d fs.DirEntry, err error) error {
 			return nil
 		}
 	}
+	if err := checkEntryName(rel, d.Name()); err != nil {
+		return err
+	}
 
 	if isSymlink {
 		if w.scope.FollowSymlinks {
@@ -251,6 +255,31 @@ func (w *walk) base(absPath string, d fs.DirEntry, err error) error {
 		return err
 	}
 	return w.visit(node)
+}
+
+// nativeEntryCheck is the native name rule applied to every entry the walk selected.
+// It is a variable only so a test can witness the ordering on a host whose own rule
+// admits every name its listings can return.
+var nativeEntryCheck = fsx.Native.CheckName
+
+// checkEntryName refuses a selected entry whose listed name the host cannot address
+// as an ordinary name — on Windows one created through an extended namespace, such
+// as a reserved device name or a name ending in a dot. It runs after the exclusion
+// decisions and before anything uses the name: the metadata lookup, nested ignore
+// loading, descent and link resolution all reach a path by name, and Windows would
+// resolve such a name to another entry or a device, so the scan would otherwise
+// record an alias under the listed spelling. The scan stops, as for any entry whose
+// metadata it cannot read; an excluded entry never reaches this check.
+func checkEntryName(rel, name string) error {
+	err := nativeEntryCheck(name)
+	if err == nil {
+		return nil
+	}
+	var ne *fsx.NativeNameError
+	if errors.As(err, &ne) {
+		return fmt.Errorf("cannot observe %q: its name %s; rename it or exclude it from awa's scope", rel, ne.Problem)
+	}
+	return fmt.Errorf("cannot observe %q: %w", rel, err)
 }
 
 // emitDir yields a directory node.
@@ -633,6 +662,9 @@ func (w *walk) walkRealChildren(realDir, virtualDir string, depth int, chain map
 			}
 			continue
 		}
+		if err := checkEntryName(childVirtual, e.Name()); err != nil {
+			return err
+		}
 
 		switch {
 		case isSymlink:
@@ -831,9 +863,12 @@ func (w *walk) classifyFile(rel, absPath string, d fs.DirEntry) (worktree.Node, 
 // one whose target holds a hard link of the same inode and content — is rejected
 // rather than read through the altered path. It is used for direct (in-root,
 // non-followed) regular entries, where rel is meaningful relative to the root;
-// followed entries re-resolve their virtual path instead (see followedOpener).
+// followed entries re-resolve their virtual path instead (see followedOpener). rel is
+// a worktree path, so it is opened under the native name rule: the spelling the walk
+// listed — a Unix backslash included — is the spelling reopened, and "/" is the only
+// separator it is split on.
 func openVerifiedRegularAt(root, rel string, want worktree.StatSignature) (io.ReadCloser, error) {
-	f, err := fsx.OpenNoFollowAt(root, rel)
+	f, err := fsx.Native.OpenNoFollowAt(root, rel)
 	if err != nil {
 		// A component became a symlink between the walk and the open: a shape change,
 		// surfaced like the other "changed during scan" rejections.

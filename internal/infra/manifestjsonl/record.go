@@ -97,7 +97,7 @@ func DecodeEntry(d EntryDoc) (worktree.Entry, error) {
 	if err := validateEntryShape(d); err != nil {
 		return worktree.Entry{}, err
 	}
-	path, err := worktree.ParseRelPath(d.Path)
+	path, err := worktree.ParseRecordedRelPath(d.Path)
 	if err != nil {
 		return worktree.Entry{}, err
 	}
@@ -226,7 +226,7 @@ func EncodeSkipped(s worktree.SkippedInput) SkippedDoc {
 
 // DecodeSkipped parses a persisted skipped doc into a validated skipped input.
 func DecodeSkipped(d SkippedDoc) (worktree.SkippedInput, error) {
-	path, err := worktree.ParseRelPath(d.Path)
+	path, err := worktree.ParseRecordedRelPath(d.Path)
 	if err != nil {
 		return worktree.SkippedInput{}, err
 	}
@@ -275,7 +275,7 @@ func DecodeTraversal(t *TraversalDoc) (worktree.TraversalInfo, error) {
 	if t == nil {
 		return worktree.TraversalInfo{}, nil
 	}
-	src, err := worktree.ParseRelPath(t.SourcePath)
+	src, err := worktree.ParseRecordedRelPath(t.SourcePath)
 	if err != nil {
 		return worktree.TraversalInfo{}, err
 	}

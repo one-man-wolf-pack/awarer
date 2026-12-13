@@ -513,7 +513,7 @@ func decodeScopeLine(data []byte) (worktree.RelPath, error) {
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return worktree.RelPath{}, fmt.Errorf("covered-scope line has trailing data")
 	}
-	return worktree.ParseRelPath(line.Path)
+	return worktree.ParseRecordedRelPath(line.Path)
 }
 
 // ResolvePrefix returns the single id a short prefix identifies.
@@ -944,7 +944,7 @@ func decodeSelection(doc selectionDoc) (restore.Selection, error) {
 	}
 	parsed := make([]worktree.RelPath, 0, len(doc.Paths))
 	for _, p := range doc.Paths {
-		rp, err := worktree.ParseRelPath(p)
+		rp, err := worktree.ParseRecordedRelPath(p)
 		if err != nil {
 			return restore.Selection{}, err
 		}

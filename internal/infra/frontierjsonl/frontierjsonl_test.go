@@ -57,6 +57,11 @@ func TestDecodeLineIsStrict(t *testing.T) {
 	if err != nil || got.Path.String() != "a b/c" || got.Limit != worktree.LimitSubtree {
 		t.Fatalf("DecodeLine = %+v, %v", got, err)
 	}
+	// A backslash a Unix producer recorded stays in its name on every reading host.
+	got, err = frontierjsonl.DecodeLine([]byte(`{"path":"d\\e/x","limit":"node"}`))
+	if err != nil || got.Path.String() != `d\e/x` {
+		t.Fatalf("DecodeLine(backslash) = %+v, %v; want the recorded spelling", got, err)
+	}
 }
 
 func TestSorterSpillsSortsAndCleansUp(t *testing.T) {

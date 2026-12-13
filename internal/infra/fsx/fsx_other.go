@@ -53,6 +53,12 @@ func OpenNoFollowAt(root, rel string) (*os.File, error) {
 	if err := checkRel(rel); err != nil {
 		return nil, err
 	}
+	return openNoFollowAt(root, rel)
+}
+
+// openNoFollowAt is OpenNoFollowAt without the path check, for a caller that has
+// applied its own rule (the store's or the native worktree's) to rel.
+func openNoFollowAt(root, rel string) (*os.File, error) {
 	f, err := OpenNoFollow(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil && hasNonDirectoryAncestorUnder(root, rel) {
 		return nil, fmt.Errorf("%w: %s", ErrNotDirectory, filepath.Join(root, filepath.FromSlash(rel)))
@@ -115,10 +121,15 @@ func StatNoFollowAt(root, rel string) error {
 	if err := checkRel(rel); err != nil {
 		return err
 	}
+	return statNoFollowAt(root, rel)
+}
+
+// statNoFollowAt is StatNoFollowAt without the path check.
+func statNoFollowAt(root, rel string) error {
 	// A root-level entry has no parent component below root; the joined path is the
 	// same either way here, so the shared helper is only consulted for its error
 	// classification on a symlinked or missing ancestor.
-	parent, err := OpenParentDirNoFollow(root, rel)
+	parent, err := openParentDirNoFollow(root, rel)
 	if err != nil {
 		return err
 	}
@@ -146,6 +157,11 @@ func CheckNoSymlinkPath(root, rel string) error {
 	if err := checkRel(rel); err != nil {
 		return err
 	}
+	return checkNoSymlinkPath(root, rel)
+}
+
+// checkNoSymlinkPath is CheckNoSymlinkPath without the path check.
+func checkNoSymlinkPath(root, rel string) error {
 	cur := root
 	for _, c := range strings.Split(rel, "/") {
 		cur = filepath.Join(cur, c)
@@ -168,7 +184,15 @@ func CheckNoSymlinkPath(root, rel string) error {
 // against an ancestor symlink swapped in after the preflight; the descriptor-relative
 // platforms create each component with mkdirat from a verified fd.
 func MkdirAllNoFollow(root, relDir string, perm os.FileMode) (*os.File, error) {
-	if err := CheckNoSymlinkPath(root, relDir); err != nil {
+	if err := checkRel(relDir); err != nil {
+		return nil, err
+	}
+	return mkdirAllNoFollow(root, relDir, perm)
+}
+
+// mkdirAllNoFollow is MkdirAllNoFollow without the path check.
+func mkdirAllNoFollow(root, relDir string, perm os.FileMode) (*os.File, error) {
+	if err := checkNoSymlinkPath(root, relDir); err != nil {
 		return nil, err
 	}
 	abs := filepath.Join(root, filepath.FromSlash(relDir))
@@ -208,6 +232,11 @@ func MkdirAllAt(dir *os.File, relDir string, perm os.FileMode) (*os.File, error)
 	return MkdirAllNoFollow(dir.Name(), relDir, perm)
 }
 
+// mkdirAllAt is MkdirAllAt without the path check.
+func mkdirAllAt(dir *os.File, relDir string, perm os.FileMode) (*os.File, error) {
+	return mkdirAllNoFollow(dir.Name(), relDir, perm)
+}
+
 // CreateTempAt creates a temp file inside the directory dir refers to and returns it
 // with its base name.
 func CreateTempAt(dir *os.File, prefix string) (*os.File, string, error) {
@@ -238,6 +267,11 @@ func RenameAt(oldDir *os.File, oldName string, newDir *os.File, newName string) 
 	if err := checkLeafName(newName); err != nil {
 		return err
 	}
+	return renameAt(oldDir, oldName, newDir, newName)
+}
+
+// renameAt is RenameAt without the name checks.
+func renameAt(oldDir *os.File, oldName string, newDir *os.File, newName string) error {
 	return os.Rename(filepath.Join(oldDir.Name(), oldName), filepath.Join(newDir.Name(), newName))
 }
 
@@ -246,6 +280,11 @@ func RemoveAt(dir *os.File, name string) error {
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
+	return removeAt(dir, name)
+}
+
+// removeAt is RemoveAt without the name check.
+func removeAt(dir *os.File, name string) error {
 	return os.Remove(filepath.Join(dir.Name(), name))
 }
 
@@ -259,6 +298,11 @@ func RemoveDirAt(dir *os.File, name string) error {
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
+	return removeDirAt(dir, name)
+}
+
+// removeDirAt is RemoveDirAt without the name check.
+func removeDirAt(dir *os.File, name string) error {
 	return os.Remove(filepath.Join(dir.Name(), name))
 }
 
@@ -302,6 +346,11 @@ func OpenFileAt(dir *os.File, name string) (*os.File, error) {
 	if err := checkLeafName(name); err != nil {
 		return nil, err
 	}
+	return openFileAt(dir, name)
+}
+
+// openFileAt is OpenFileAt without the name check.
+func openFileAt(dir *os.File, name string) (*os.File, error) {
 	target := filepath.Join(dir.Name(), name)
 	fi, err := os.Lstat(target)
 	if err != nil {
@@ -322,6 +371,11 @@ func ReadlinkAt(dir *os.File, name string) (string, error) {
 	if err := checkLeafName(name); err != nil {
 		return "", err
 	}
+	return readlinkAt(dir, name)
+}
+
+// readlinkAt is ReadlinkAt without the name check.
+func readlinkAt(dir *os.File, name string) (string, error) {
 	target, err := os.Readlink(filepath.Join(dir.Name(), name))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

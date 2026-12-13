@@ -69,7 +69,7 @@ func DecodeLine(data []byte) (worktree.FrontierRecord, error) {
 	if err != nil {
 		return worktree.FrontierRecord{}, err
 	}
-	p, err := worktree.ParseRelPath(name)
+	p, err := worktree.ParseRecordedRelPath(name)
 	if err != nil {
 		return worktree.FrontierRecord{}, err
 	}

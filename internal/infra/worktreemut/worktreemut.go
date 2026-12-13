@@ -336,6 +336,11 @@ func (a *Applier) Apply(ctx context.Context, op restore.StagedOperation) restore
 // A root-level path has no parent component, so the project root itself is opened.
 // Either way the descent is no-follow, so a symlinked ancestor fails closed rather
 // than redirecting the write outside the project.
+//
+// Destination paths and leaves are worktree names, so this and every operation on
+// the returned directory use fsx.Native: a Unix backslash is part of the component
+// that holds it, never a separator, and the exact recorded spelling is the one acted
+// on. Staging under the store keeps the store's own rule.
 func (a *Applier) openParent(rel string, kind restore.OperationKind) (*os.File, error) {
 	creating := kind == restore.OpCreate || kind == restore.OpReplace || kind == restore.OpTypeChange || kind == restore.OpRestoreSymlink
 	var (
@@ -343,9 +348,9 @@ func (a *Applier) openParent(rel string, kind restore.OperationKind) (*os.File, 
 		err error
 	)
 	if creating {
-		f, err = fsx.MkdirParentAllNoFollow(a.root, rel, worktreeDirPerm)
+		f, err = fsx.Native.MkdirParentAllNoFollow(a.root, rel, worktreeDirPerm)
 	} else {
-		f, err = fsx.OpenParentDirNoFollow(a.root, rel)
+		f, err = fsx.Native.OpenParentDirNoFollow(a.root, rel)
 	}
 	if err != nil {
 		return nil, a.classifyPathError(rel, err)
@@ -372,7 +377,7 @@ func (a *Applier) classifyPathError(rel string, err error) error {
 // caller reports, never a plan it silently refreshes.
 func (a *Applier) checkPrecondition(dir *os.File, base string, op restore.StagedOperation) error {
 	want := op.Current()
-	mode, _, err := fsx.LstatAt(dir, base)
+	mode, _, err := fsx.Native.LstatAt(dir, base)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if want.Present() {
@@ -402,7 +407,7 @@ func (a *Applier) checkPrecondition(dir *os.File, base string, op restore.Staged
 		if mode&os.ModeSymlink == 0 {
 			return fmt.Errorf("%w: %s was a symlink and is now %s", restore.ErrPreconditionMismatch, op.Path(), describeMode(mode))
 		}
-		target, err := fsx.ReadlinkAt(dir, base)
+		target, err := fsx.Native.ReadlinkAt(dir, base)
 		if err != nil {
 			return err
 		}
@@ -430,7 +435,7 @@ func (a *Applier) checkPrecondition(dir *os.File, base string, op restore.Staged
 // swapped between the two cannot slip a different object past the guard, and the
 // bytes hashed are the bytes of the object that was checked.
 func (a *Applier) checkContent(dir *os.File, base string, op restore.StagedOperation, want restore.NodeState) error {
-	f, err := fsx.OpenFileAt(dir, base)
+	f, err := fsx.Native.OpenFileAt(dir, base)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: %s was %s and is now absent", restore.ErrPreconditionMismatch, op.Path(), want.Describe())
@@ -505,7 +510,7 @@ func (a *Applier) install(dir *os.File, base string, op restore.StagedOperation)
 
 	want := op.Desired().Content()
 	perm := os.FileMode(op.Desired().Mode()).Perm()
-	err = fsx.ReplaceFileAt(dir, base, perm,
+	err = fsx.Native.ReplaceFileAt(dir, base, perm,
 		func(w io.Writer) error {
 			if _, cerr := io.Copy(w, staged); cerr != nil {
 				return cerr
@@ -558,7 +563,7 @@ func (a *Applier) installSymlink(dir *os.File, base string, op restore.StagedOpe
 			return restore.Interrupted(err)
 		}
 	}
-	if err := fsx.ReplaceSymlinkAt(dir, base, op.Desired().SymlinkTarget().String()); err != nil {
+	if err := fsx.Native.ReplaceSymlinkAt(dir, base, op.Desired().SymlinkTarget().String()); err != nil {
 		return failedAfter(removed, a.classifyPathError(op.Path().String(), err))
 	}
 	return restore.Completed()
@@ -589,7 +594,7 @@ func (a *Applier) installDirectory(dir *os.File, base string, op restore.StagedO
 			return restore.Untouched(fmt.Errorf("%w: %s", restore.ErrUnsupportedNode, op.Path()))
 		}
 	}
-	created, err := fsx.MkdirAllAt(dir, base, worktreeDirPerm)
+	created, err := fsx.Native.MkdirAllAt(dir, base, worktreeDirPerm)
 	if err != nil {
 		return failedAfter(removed, a.classifyPathError(op.Path().String(), err))
 	}
@@ -617,7 +622,7 @@ func (a *Applier) openStaged(handle string) (*os.File, error) {
 // this same descriptor immediately above, and unlinkat cannot descend, so this
 // can never remove more than the one node the plan proved.
 func (a *Applier) removeFile(dir *os.File, base string) error {
-	if err := fsx.RemoveAt(dir, base); err != nil {
+	if err := fsx.Native.RemoveAt(dir, base); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// Someone else removed it between the guard and the unlink. The desired end
 			// state is exactly this, but the plan no longer describes what happened, so
@@ -634,7 +639,7 @@ func (a *Applier) removeFile(dir *os.File, base string) error {
 // the proof is incomplete, so it refuses instead of taking that content with it.
 // awa never calls a recursive removal on a worktree path.
 func (a *Applier) removeEmptyDirectory(dir *os.File, base string) error {
-	if err := fsx.RemoveDirAt(dir, base); err != nil {
+	if err := fsx.Native.RemoveDirAt(dir, base); err != nil {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return fmt.Errorf("%w: %s vanished before it could be removed", restore.ErrPreconditionMismatch, base)

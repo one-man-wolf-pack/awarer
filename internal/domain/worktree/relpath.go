@@ -10,6 +10,7 @@ package worktree
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -24,6 +25,10 @@ type RelPath struct {
 // ParseRelPath normalizes and validates a project-relative path. It accepts
 // either OS-native or slash separators, rejects absolute paths, the root itself
 // ("." or ""), and any path that escapes the root via "..". Case is preserved.
+//
+// It is for native spellings — command operands and paths the walker derived from
+// the host's own listing. A path read back from retained evidence goes through
+// ParseRecordedRelPath instead, which never applies the host's separator.
 func ParseRelPath(raw string) (RelPath, error) {
 	if raw == "" {
 		return RelPath{}, fmt.Errorf("invalid path: empty")
@@ -39,6 +44,35 @@ func ParseRelPath(raw string) (RelPath, error) {
 		return RelPath{}, fmt.Errorf("invalid path %q: must not escape the project root", raw)
 	}
 	return RelPath{p: clean}, nil
+}
+
+// ParseRecordedRelPath validates a path read from retained evidence — a manifest,
+// skipped, traversal, frontier, recovery or spooled path field — exactly as written.
+// Persisted paths are canonical slash-separated spellings on every platform, so it
+// rewrites nothing: a canonical path is returned unchanged and anything else — empty,
+// absolute, NUL-bearing, an empty, "." or ".." component, a root escape — is refused
+// rather than repaired. A backslash a Unix producer recorded stays part of its
+// component, and a leading volume-like component is a name, whatever the reading host.
+// Whether the host can address the spelling is decided where it would be acted on.
+func ParseRecordedRelPath(raw string) (RelPath, error) {
+	switch {
+	case raw == "":
+		return RelPath{}, fmt.Errorf("invalid path: empty")
+	case strings.ContainsRune(raw, 0):
+		return RelPath{}, fmt.Errorf("invalid path %q: must not contain NUL", raw)
+	case strings.HasPrefix(raw, "/"):
+		return RelPath{}, fmt.Errorf("invalid path %q: must be relative to the project root", raw)
+	}
+	clean := path.Clean(raw)
+	switch {
+	case clean == ".":
+		return RelPath{}, fmt.Errorf("invalid path %q: must name an entry below the root", raw)
+	case clean == ".." || strings.HasPrefix(clean, "../"):
+		return RelPath{}, fmt.Errorf("invalid path %q: must not escape the project root", raw)
+	case clean != raw:
+		return RelPath{}, fmt.Errorf("invalid path %q: not canonical (want %q)", raw, clean)
+	}
+	return RelPath{p: raw}, nil
 }
 
 // String returns the normalized slash-separated path.

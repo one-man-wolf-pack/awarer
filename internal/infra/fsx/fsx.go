@@ -16,7 +16,8 @@ import (
 // root-relative, slash-separated path: empty, absolute, backslash-bearing, or
 // containing a "", ".", or ".." component. Rejecting it makes the root boundary the
 // helper's own guarantee rather than caller discipline — a component-wise open can
-// never traverse outside root.
+// never traverse outside root. The Native operations return it for the same forms
+// under the host's separator rule, where a Unix backslash is an ordinary character.
 var ErrUnsafeRelPath = errors.New("fsx: rel must be a clean slash-separated path within root")
 
 // ErrUnsafeName is returned by the directory-relative helpers when a file name is
@@ -101,17 +102,34 @@ func checkLeafName(name string) error {
 	return nil
 }
 
-// checkNativeName is checkLeafName under the host's own separator rule: a backslash
-// is an ordinary character in a Unix name and a separator only where the platform
-// says so. It is for names a walk read from a directory listing, which the platform
-// already guarantees are single components, so the only names it refuses are ones
-// that could not name a child at all.
+// checkNativeName is checkLeafName under the host's own name rule: a backslash is an
+// ordinary character in a Unix name, while Windows refuses it and every other name it
+// cannot address as written (see nativeNameProblem). It is for worktree names — read
+// from a directory listing or recorded from one.
 func checkNativeName(name string) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') || strings.ContainsRune(name, os.PathSeparator) {
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
 		return ErrUnsafeName
+	}
+	if problem := nativeNameProblem(name); problem != "" {
+		return &NativeNameError{Name: name, Problem: problem, err: ErrUnsafeName}
 	}
 	return nil
 }
+
+// NativeNameError is a native-rule refusal of a name the host cannot address as an
+// ordinary file name. It wraps ErrUnsafeName or ErrUnsafeRelPath, so callers keep
+// classifying by those, and carries the offending component and why, so a caller
+// refusing work on a recorded path can name the limitation precisely.
+type NativeNameError struct {
+	Name    string
+	Problem string
+	err     error
+}
+
+func (e *NativeNameError) Error() string { return fmt.Sprintf("%v: %q %s", e.err, e.Name, e.Problem) }
+
+// Unwrap returns the sentinel the refusal is classified by.
+func (e *NativeNameError) Unwrap() error { return e.err }
 
 // RelUnder converts abs into a slash-separated path relative to root, suitable for
 // OpenNoFollowAt. It errors if abs is not within root, so a caller anchoring a
@@ -147,7 +165,15 @@ func splitRel(rel string) (dir, base string) {
 // to list or to use as the parent for a directory-relative operation. The caller
 // closes it.
 func OpenDirNoFollow(root, relDir string) (*os.File, error) {
-	f, err := OpenNoFollowAt(root, relDir)
+	if err := checkRel(relDir); err != nil {
+		return nil, err
+	}
+	return openDirNoFollow(root, relDir)
+}
+
+// openDirNoFollow is OpenDirNoFollow without the path check.
+func openDirNoFollow(root, relDir string) (*os.File, error) {
+	f, err := openNoFollowAt(root, relDir)
 	if err != nil {
 		return nil, err
 	}
@@ -660,22 +686,47 @@ func replaceBytesAt(dir *os.File, name string, data []byte, perm os.FileMode,
 // it, and from quietly getting ErrUnsafeRelPath when it forgets. The caller closes
 // the returned file.
 func OpenParentDirNoFollow(root, rel string) (*os.File, error) {
+	if err := checkParentRel(rel); err != nil {
+		return nil, err
+	}
+	return openParentDirNoFollow(root, rel)
+}
+
+// checkParentRel applies the store rule to rel's parent only, the part the parent
+// helpers traverse; the leaf is the caller's to check when it acts on it.
+func checkParentRel(rel string) error {
+	if relDir, _ := splitRel(rel); relDir != "" {
+		return checkRel(relDir)
+	}
+	return nil
+}
+
+// openParentDirNoFollow is OpenParentDirNoFollow for a rel its caller already checked.
+func openParentDirNoFollow(root, rel string) (*os.File, error) {
 	relDir, _ := splitRel(rel)
 	if relDir == "" {
 		return os.Open(root)
 	}
-	return OpenDirNoFollow(root, relDir)
+	return openDirNoFollow(root, relDir)
 }
 
 // MkdirParentAllNoFollow is OpenParentDirNoFollow for a write that may need the
 // parent chain created first. It creates missing components with perm and returns
 // the leaf; a root-level entry needs nothing created.
 func MkdirParentAllNoFollow(root, rel string, perm os.FileMode) (*os.File, error) {
+	if err := checkParentRel(rel); err != nil {
+		return nil, err
+	}
+	return mkdirParentAllNoFollow(root, rel, perm)
+}
+
+// mkdirParentAllNoFollow is MkdirParentAllNoFollow for a rel its caller already checked.
+func mkdirParentAllNoFollow(root, rel string, perm os.FileMode) (*os.File, error) {
 	relDir, _ := splitRel(rel)
 	if relDir == "" {
 		return os.Open(root)
 	}
-	return MkdirAllNoFollow(root, relDir, perm)
+	return mkdirAllNoFollow(root, relDir, perm)
 }
 
 // maxSymlinkTargetBytes bounds a symlink target awa will read or write. Real
@@ -719,6 +770,13 @@ func ReplaceFileAt(dir *os.File, name string, perm os.FileMode, write func(io.Wr
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
+	return replaceFileAt(dir, name, perm, write, verify)
+}
+
+// replaceFileAt is ReplaceFileAt for a name its caller already checked. The temp name
+// is minted here and the final rename takes name unchecked, so the caller's rule is
+// the only one that decides which names may be installed.
+func replaceFileAt(dir *os.File, name string, perm os.FileMode, write func(io.Writer) error, verify func(io.Reader) error) (err error) {
 	tmp, tmpName, err := CreateTempAt(dir, tempReplacePrefix)
 	if err != nil {
 		return err
@@ -752,7 +810,7 @@ func ReplaceFileAt(dir *os.File, name string, perm os.FileMode, write func(io.Wr
 	}
 	// From here the temp is closed; a rename failure still needs the temp removed,
 	// so keep installed false until the rename succeeds.
-	if err := RenameAt(dir, tmpName, dir, name); err != nil {
+	if err := renameAt(dir, tmpName, dir, name); err != nil {
 		_ = RemoveAt(dir, tmpName)
 		installed = true // already removed; do not remove twice through the deferred path
 		return err
@@ -769,6 +827,11 @@ func ReplaceSymlinkAt(dir *os.File, name, target string) (err error) {
 	if err := checkLeafName(name); err != nil {
 		return err
 	}
+	return replaceSymlinkAt(dir, name, target)
+}
+
+// replaceSymlinkAt is ReplaceSymlinkAt for a name its caller already checked.
+func replaceSymlinkAt(dir *os.File, name, target string) (err error) {
 	if target == "" {
 		return fmt.Errorf("fsx: refusing to install symlink %s with an empty target", name)
 	}
@@ -796,7 +859,7 @@ func ReplaceSymlinkAt(dir *os.File, name, target string) (err error) {
 			_ = RemoveAt(dir, tmpName)
 		}
 	}()
-	if err := RenameAt(dir, tmpName, dir, name); err != nil {
+	if err := renameAt(dir, tmpName, dir, name); err != nil {
 		return err
 	}
 	installed = true
@@ -830,6 +893,31 @@ func writeTempStream(tmp *os.File, write func(io.Writer) error, perm os.FileMode
 		return err
 	}
 	return tmp.Close()
+}
+
+// checkNativeRel is checkRel under the host's own separator rule: rel is still a
+// clean, root-relative path whose components "/" separates on every platform, but
+// each component is checked by checkNativeName. A Unix backslash therefore stays part
+// of the one component that holds it — never a separator, never an escape — while on
+// Windows, where it is the native separator, rel is refused exactly as checkRel
+// refuses it, as is any component Windows cannot address as an ordinary name — a
+// drive spelling, a reserved device name, a name it would silently shorten — since
+// joining it under root would reach another target or none.
+func checkNativeRel(rel string) error {
+	if rel == "" || strings.HasPrefix(rel, "/") {
+		return ErrUnsafeRelPath
+	}
+	for _, c := range strings.Split(rel, "/") {
+		var ne *NativeNameError
+		switch err := checkNativeName(c); {
+		case err == nil:
+		case errors.As(err, &ne):
+			return &NativeNameError{Name: ne.Name, Problem: ne.Problem, err: ErrUnsafeRelPath}
+		default:
+			return ErrUnsafeRelPath
+		}
+	}
+	return nil
 }
 
 // checkRel enforces the OpenNoFollowAt contract on rel.
