@@ -4,7 +4,7 @@ awa returns stable process exit codes so scripts and agents can branch on them:
 
 ```text
 0    success
-1    generic error, or differences found / validation failed
+1    generic awa command failure
 2    usage error (unknown command, unknown flag, bad flag value)
 3    a requested thing does not exist: the project root, a config file, or
      something the invocation named — an unmatched id prefix, an out-of-range
@@ -16,17 +16,19 @@ awa returns stable process exit codes so scripts and agents can branch on them:
 ```
 
 The awa-owned range is 0-6, plus 130 for interruption; every code is produced by
-a real command path.
+a real command path. A comparison that finds differences exits 0, not 1.
+`awa run` is separate: it returns the wrapped command's own code, which can
+overlap 1-6 (see "Wrapped children" below).
 
 ## What to do about each
 
 ```text
-1    read the message: a comparison found differences, or something failed
+1    read the message: it names what failed
 2    fix the invocation; the message names the flag or argument
 3    read the message: it names what was not found. For a project, run
      'awa init' or point at it with --root <path>; for something the
      invocation named, check it exists — 'awa log -n 5' for checkpoints,
-     'awa run ls' for runs
+     'awa run log' for runs ('run ls' lists only runs reusable now)
 4    run 'awa config validate' — it names the layer and the key
 5    run 'awa doctor', then 'awa doctor --repair'; read the findings before
      assuming damage
@@ -124,7 +126,8 @@ one that broke off part-way.
 
 `awa run` is special: when the wrapped command actually executes, or a cache hit
 is replayed, awa returns the wrapped command's own exit code rather than an awa
-code. A failure to record the run, or to deliver its output or awa's own, is still
+code; a replayed failure returns its stored non-zero code. A failure to record
+the run, or to deliver its output or awa's own, is still
 reported as an awa error, as described above.
 
 Because a wrapped child may exit with a code that overlaps awa's 1-6 range, `$?`

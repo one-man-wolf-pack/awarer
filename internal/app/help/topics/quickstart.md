@@ -29,8 +29,9 @@ strict` writes one local override, `trust_mode = "strict"` under `[hashing]`.
 ## The git ignore guard
 
 `.awa/` holds local evidence, not source, and must never be committed. `awa` owns
-`.awa/.gitignore` for exactly that purpose and restores it on checkpoint and run,
-so state cannot quietly start accumulating unguarded.
+`.awa/.gitignore` for exactly that purpose and restores it when `checkpoint`,
+`run`, `restore`, or `status` finds it missing, so state cannot quietly start
+accumulating unguarded. That makes `status` write this one file.
 
 `awa` never creates or edits your repository-root `.gitignore` — that file is
 yours. The guard is the one it does own, and there is no way to opt out of it. If
@@ -69,12 +70,13 @@ uncommitted surface before declaring work ready.
 
 ## Where state lives
 
-One `.awa/` directory at the project root, and nothing else. There is no global
-state, no user-level config directory, no daemon, and no network. Commands find
-the root by walking up from the current directory, or use `--root <path>` to say
-it explicitly. `awa` does not track files outside that root — the one way to
-change that is to deliberately enable both `follow_symlinks` and
-`allow_symlink_root_escape`, which are off by default.
+One `.awa/` directory at the project root holds project state. The only per-user
+state is opt-in: approving identity probes records a grant in the OS user config
+directory ([awa help validation](validation.md)). There is no daemon and no
+network. Commands find the root by walking up from the current directory, or use
+`--root <path>` to say it explicitly. `awa` does not track files outside that
+root — the one way to change that is to deliberately enable both
+`follow_symlinks` and `allow_symlink_root_escape`, which are off by default.
 
 ## Configuration is optional
 

@@ -10,7 +10,9 @@ when `awa` is run with no arguments. It answers "where am I, what has drifted,
 what is reusable, what should I do next" in one bounded pass — prefer it over a
 sequence of `awa changes`, `awa run ls`, and `git status`.
 
-It never executes anything and never modifies durable records.
+It never executes anything and never modifies durable records. The one file it
+may write is the awa-owned `.awa/.gitignore` guard, restored when missing; it
+warns instead of failing when it cannot.
 
 ## Durable facts
 

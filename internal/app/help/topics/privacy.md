@@ -18,15 +18,14 @@ untracked.
   directory — but a name can itself be sensitive. It is what lets restore and
   `awa state compare` tell "excluded" from "absent".
 
-Three facts combine in a way worth stating explicitly: a checkpoint always covers
-untracked files, checkpoints store file contents by default, and `.gitignore` is
-not an input boundary (see [awa help ignores](ignores.md)). So a gitignored,
-never-committed file — a key, a credentials file, a seeded fixture database —
-is inside the scanned scope and its bytes can be stored as a checkpoint blob.
+Three facts combine: a checkpoint always covers untracked files, checkpoints
+store file contents by default, and `.gitignore` is not an input boundary (see
+[awa help ignores](ignores.md)). So a gitignored, never-committed file — a key,
+a credentials file, a seeded fixture database — is inside the scanned scope and
+its bytes can be stored as a checkpoint blob.
 Deleting the file from the worktree later does not remove it from an older
-checkpoint. If that is not what you want for a particular path, select it for
-hash-only retention or exclude it deliberately rather than relying on git
-having ignored it.
+checkpoint. If that is not what you want for a path, select it for hash-only
+retention or exclude it deliberately rather than rely on git ignoring it.
 
 ## Env files: identity, not bytes
 
@@ -47,8 +46,8 @@ of your own.
   inner slash is anchored to the project root, so `config/*.env` does not select
   `svc/config/a.env`; a malformed one is refused rather than ignored.
 - Setting the key replaces the whole list; restate the defaults to keep them, or
-  set `[]` to store env bytes again. The key and its default are introduced in
-  this release — older binaries reject the key as unknown — and the default also
+  set `[]` to store env bytes again. The key and its default first shipped in
+  `v0.4.0` — earlier binaries reject the key as unknown — and the default also
   applies to projects configured earlier, including an explicit
   `store_file_contents = true`.
 - Nothing here removes bytes older checkpoints already stored; they keep them
@@ -134,8 +133,8 @@ the path string is the same, never that the importable code behind it still is.
 ## Requiring a variable for one command
 
 `env_allowlist` is optional: an unset name is passed as unset, and the run goes
-ahead. When a result means nothing without a value, declare it (new in this
-release; older binaries reject the key as unknown):
+ahead. When a result means nothing without a value, declare it (first shipped in
+`v0.7.0`; earlier binaries reject the key as unknown):
 
 ```toml
 [[run.required_env]]
@@ -190,13 +189,14 @@ is stored like any other config value.
 - awa creates `.awa/` and everything in it owner-private; do not widen it. On
   Windows privacy is whatever the directory's ACLs grant: awa neither sets nor
   inspects them, and doctor reports `windows-acl-unassessed` rather than a result.
-- `.awa/.gitignore` keeps the directory out of git; awa restores it on
-  checkpoint and run, and `awa doctor` reports if it is missing or ineffective.
+- `.awa/.gitignore` keeps the directory out of git; `checkpoint`, `run`,
+  `restore`, and `status` restore it when missing, and `awa doctor` reports if
+  it is missing or ineffective.
   awa never edits your repository-root `.gitignore`.
 - `awa doctor` also flags secret-looking env allowlist names, a secret-looking
   top-level file a checkpoint would store bytes for, overly broad Unix
-  permissions, and nested or ancestor `.awa` markers. That file check covers a short list of
-  root-level names only; its silence says nothing about the rest of the project,
+  permissions, and nested or ancestor `.awa` markers. That file check covers a
+  short list of root-level names only; its silence says nothing about the rest of the project,
   older checkpoints, or captured run output.
 
 Before you copy, snapshot, or share a repository, remember `.awa/` travels with
@@ -205,14 +205,15 @@ it:
 ```text
 awa doctor              # check guard, permissions, and root hygiene
 awa gc                  # reclaim unreferenced evidence
-rm -rf .awa             # or delete it entirely if you do not want the evidence
+rm -rf .awa             # discard all history: stop awa first (awa help install)
 ```
 
 Deleting the directory also removes the private `.awa/config.toml` layer, which
 lives inside it; a committed `awa.toml` and `.awaignore` are outside `.awa/` and
-survive. Note too that `awa gc` is a retention tool, not a sanitizer: it reclaims
-only what no retained checkpoint or run still references, and by default keeps
-the latest checkpoint and the configured keep-last window. If the goal is that
+survive, as does an opt-in probe grant held outside the project
+(`awa config probes revoke` withdraws it). `awa gc` is a retention tool, not a
+sanitizer: it reclaims only what no retained checkpoint or run references, and
+keeps the latest checkpoint and the keep-last window. If the goal is that
 nothing leaves with the copy, delete the directory or ship a fresh `git clone`
 rather than a directory copy.
 

@@ -153,7 +153,7 @@ var runSubcommands = []subcommand{
 			{"--allow-tty", "model run's --allow-tty stdin (command mode)", ""},
 			{"--stdin <mode>", "model run's --stdin selection: null (command mode)", ""},
 		},
-		examples: []string{"awa run explain -- go test ./...", "awa run explain --last"},
+		examples: []string{"awa run explain --stdin null -- go test ./...", "awa run explain --last"},
 		topic:    "run",
 	}},
 }

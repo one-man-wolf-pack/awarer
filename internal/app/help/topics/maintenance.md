@@ -3,8 +3,9 @@
 Use this page when awa is already set up in a project and you are asked whether
 that setup is right: what it scans, what it keeps, why checks hit or miss, and
 whether anything should be changed or removed. It is a reading path, not a
-certification. Every step below only inspects; a change, a repair, or a deletion
-is a separate decision you make and justify afterwards.
+certification. Every step below only inspects, with one exception: `awa status`
+restores the awa-owned `.awa/.gitignore` guard when it is missing. A change, a
+repair, or a deletion is a separate decision you make and justify afterwards.
 
 ## Inspection path
 
@@ -127,8 +128,11 @@ identity. Ask the current question instead:
 awa run ls --near                         # what is reusable against this state
 awa run explain --last                    # one run's reuse decision and reason
 awa run explain --from-run <id> --to-now  # a stored run's inputs against now
-awa run explain -- <command>              # the key and decision, without running
+awa run explain --stdin null -- <command> # the key and decision, without running
 ```
+
+`--stdin null` in that last line fits only a command that does not read stdin;
+for one that does, drop it, as for the run itself.
 
 The ordinary reason tokens are listed in [awa help run](run.md), validation and
 identity-probe ones in [awa help validation](validation.md). Read them per

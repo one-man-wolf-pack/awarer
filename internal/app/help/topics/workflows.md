@@ -41,10 +41,15 @@ awa run -- <command>
 
 Checkpoint before a meaningful change, make the change, review the delta, then
 run the check you care about. `<command>` is your test, build, or lint
-invocation. A second `awa run` of the same command replays the stored result
-instead of re-executing — when the inputs, working directory, and keyed
-environment are unchanged, and the first run was clean and non-mutating, which
-is what made it publishable at all. Anything else is a miss, and a miss is
+invocation. A second `awa run` of the same command can replay the stored result
+instead of re-executing — only when the inputs, working directory, and keyed
+environment are unchanged, and the first run did not mutate its observed state,
+which is what made it publishable at all. That is necessary, not sufficient: a
+replay says nothing about what awa does not observe, such as Git state or
+unscanned files outside the project. For a check that depends on those,
+`awa run --record` runs it again; it does not widen what awa observes. A failed
+first run replays as the same failure under the default `cache_failed_runs`;
+use `--refresh` to check again. Anything else is a miss, and a miss is
 information rather than a fault: see [awa help run](run.md).
 
 ## Review loop: two passes
@@ -86,7 +91,7 @@ reuses its earlier result, ask why rather than assuming breakage:
 
 ```text
 awa run ls --near
-awa run explain -- <command>
+awa run explain --stdin null -- <command>   # as the run: --stdin null only without input
 ```
 
 Do not reach for `--refresh` or `--no-cache` to make a loop feel faster: a miss

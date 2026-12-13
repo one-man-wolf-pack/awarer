@@ -68,7 +68,8 @@
       "name": "log",
       "summary": "list recorded checkpoints",
       "usage": [
-        "log [-n <count>] [--all] [--oneline] [--time <mode>]"
+        "log [-n <count>] [--oneline] [--time <mode>]",
+        "log (-1 | --all) [--time <mode>]"
       ],
       "topic": "checkpoints",
       "operands": "none",
@@ -756,7 +757,7 @@
           "spellings": [
             "--older-than"
           ],
-          "desc": "only reclaim entries older than <dur> (e.g. 720h)",
+          "desc": "replace the run and restore retention windows with <dur> for this invocation, and keep checkpoints younger than it (e.g. 720h); can remove undo evidence earlier",
           "takes_value": true,
           "value": "<dur>"
         },
@@ -817,7 +818,7 @@
     },
     {
       "name": "config",
-      "summary": "inspect or edit configuration",
+      "summary": "inspect configuration, write scaffolds, manage probe approval",
       "usage": [
         "config <subcommand>"
       ],

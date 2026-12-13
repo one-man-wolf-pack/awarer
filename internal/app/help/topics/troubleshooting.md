@@ -21,10 +21,12 @@ changed:
 
 ```text
 awa run ls --near
-awa run explain -- <command>
+awa run explain --stdin null -- <command>
 ```
 
-`<command>` is the same invocation you wanted reused. Both report one token from
+`<command>` is the invocation you wanted reused, with its flags: `--stdin null`
+only if it reads no input; without it piped stdin hides the real reason. Both
+report one token from
 the closed reason vocabulary in [awa help run](run.md); the common ones and what
 they mean for you:
 
@@ -45,8 +47,8 @@ they mean for you:
 
 Do not make a miss disappear by weakening the key. `--refresh` and `--no-cache`
 change what this invocation does; they do not make an old result valid for
-changed state, and an old successful run is not reusable for state that moved.
-Record-only evidence is history, never a cache hit. If a command's point is its
+changed state. Record-only evidence is history, never a cache hit. If a
+command's point is its
 side effect, `awa run --record` is the right tool rather than a forced hit.
 
 ## awa feels slow
@@ -80,8 +82,8 @@ hint: review what the run input scope covers with `awa help ignores`; never excl
 
 The count is the exact number of regular files the scan hashed. A miss reads the
 inputs twice, before and after the command, and reports the slower pass as one
-note; a hit reads them once and reports that. Yes, a hit pays this too: proving a
-stored result still matches the worktree means reading the worktree.
+note; a hit reads them once and reports that: proving a stored result still
+matches the worktree means reading the worktree.
 
 In JSON the same facts appear under `data.diagnostics.performance[]` with a
 stable `code`, `duration_ms`, the `component` it is attributed to, bounded
@@ -90,8 +92,8 @@ stable `code`, `duration_ms`, the `component` it is attributed to, bounded
 explicit `--record` run already chose record mode, so its note omits the
 `record-mode` hint and keeps every measured fact.
 
-This is information, not a misconfiguration to fix by re-running, and neither
-cause has a flag that turns it off. The safe responses differ by cause. For a
+This is information, not a misconfiguration to fix by re-running; neither
+cause can be turned off. The safe responses differ by cause. For a
 large effect root: use `awa run --record` where you only want evidence (it still
 observes the roots, so it does not remove the cost), or review the configured
 `[run]` effect roots as a deliberate policy decision. For the input rehash:
@@ -174,13 +176,12 @@ awa doctor --repair --strict
 Diagnose, then repair. `--repair` performs only safe, mechanical, awa-owned fixes
 and never touches your worktree.
 
-`--strict` is not the general escalation for "findings remain". All it changes is
-how the checks decide: it recomputes content hashes instead of trusting size and
-modification time, and then repairs what that deeper diagnosis found. So it helps
-exactly when content may have changed without its metadata changing — after a
-crash, after copying the project between machines or filesystems, or on a restored
-backup. It cannot resolve a policy warning or a finding that has no repair, and it
-is slower, substantially so on a large store.
+`--strict` is not the general escalation for "findings remain": it recomputes
+content hashes instead of trusting size and modification time, then repairs what
+that deeper diagnosis finds. It helps when content may have changed without its
+metadata — after a crash, a copy between machines or filesystems, or a restored
+backup. It cannot resolve a policy warning or a finding without a repair, and it
+is slower, substantially on a large store.
 
 For anything else that survives `--repair`, read the finding: each one states the
 action it invites, and several are deliberately for you rather than for awa (broad
@@ -200,10 +201,11 @@ means something else entirely: another `gc` held the exclusive collector lease
 past `[locks].timeout`, so retry rather than reaching for `doctor`. If `gc`
 reports corruption, run `awa doctor` before anything else.
 
-As a last resort, `.awa/` is local evidence, not source: deleting it loses
-checkpoint and run history — and, because it lives inside `.awa/`, your private
-`.awa/config.toml` layer. Your worktree, your git history, and a committed
-`awa.toml` are untouched, and `awa init` starts a fresh store.
+A record in a format this awa does not read (`*-incompatible-format`) is not
+damage: use the newer awa that wrote it. Deleting `.awa/` is neither an upgrade
+nor a repair step; if you deliberately want all local history gone, follow
+[awa help install](install.md) ("Discarding all local history"): stop awa
+processes first, and expect to lose history, undo, and private config.
 
 ## awa cannot find the project
 

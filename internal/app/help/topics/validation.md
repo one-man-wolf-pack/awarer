@@ -156,7 +156,7 @@ probe argv.
 ## Inspect
 
 ```text
-awa run explain -- cargo test     # replay: on a hit, else policy:; JSON current.validation
+awa run explain --stdin null -- cargo test   # replay: on a hit, else policy:; JSON current.validation
 awa run show --last --meta        # the policy and facts that run recorded
 ```
 

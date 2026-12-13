@@ -4,16 +4,17 @@
 awa run [flags] -- <command> [args...]
 ```
 
-`awa run` executes a command and records its output and observed state. A clean
-run that left that state unchanged becomes reusable: a later run with the same
-key replays the stored result instead of executing the command.
+`awa run` executes a command and records its output and observed state. A run
+that left that state unchanged can become reusable: a later run with the same
+key replays the stored result instead of executing the command. Unchanged
+observed state is necessary, not sufficient: a replay says nothing about inputs
+the key does not cover.
 
 ## Result model
 
 - `hit` — a stored result was replayed; the command did not execute.
 - `miss` — the command executed; the result may be stored if cacheable.
-- `uncached` — the command executed but the result was not made reusable
-  (e.g. skipped inputs without `--allow-skipped-inputs`).
+- `uncached` — the command executed but the result was not made reusable.
 
 A hit or miss returns the wrapped command's own exit code. Stdout and stderr are
 captured separately; their interleaving is neither recorded nor promised.
@@ -25,12 +26,19 @@ replay.
 
 The key covers the command, the run input scan (files the command could read),
 the working directory relative to the project root, and the relevant
-environment. The same command started from another directory is a different
-key, so make the directory explicit:
+environment. Another starting directory is another key; make it explicit:
 
 ```text
 awa run --cwd ./packages/api -- npm test
 ```
+
+Not covered, so no basis for trusting a replay: Git metadata (HEAD, index,
+refs), files outside the root (unless an explicitly allowed symlink escape scans
+a target), network, clocks, home config, and the toolchain behind the
+executable, keyed by path and metadata only (a version-manager shim keeps its
+key). An [identity probe](validation.md) keys only what it prints. When a result
+depends on these, `--record` runs the command again; it does not widen what awa
+observes.
 
 ## Trust mode
 
@@ -40,23 +48,22 @@ the key. Set it with `[hashing].trust_mode`, or per invocation with the global
 
 - `normal` — the default balance of hashing and stat signatures.
 - `strict` — always hash content, never trust size and modification time. Use
-  it when a file may change without its metadata changing.
+  it when content may change without its metadata.
 - `fast` — stat-only comparison. It can miss a same-size, same-mtime rewrite, so
   its runs are recorded but never reusable (`fast-trust-mode`).
 
 ## Mutation guard
 
-A mutating or failed execution is still recorded as history. Only a clean run
-that left its required observed state unchanged — inputs and watched roots,
-minus what a matched validation policy waives — becomes reusable. The cache
-prefers a false miss (re-run unnecessarily) over a false hit (skip work that
-mattered).
+A mutating execution is still recorded as history. Only a run that left its
+required observed state unchanged — inputs and watched roots, minus what a
+matched validation policy waives — becomes reusable, by default a failed one
+too: its replay is the same failure. `--no-cache-failures` or
+`cache_failed_runs = false` declines that; `--refresh` re-checks.
 
 The before/after observations show that observed state changed during the
-run, not which process wrote it: an edit made elsewhere while the command runs
-produces the same verdict, and a watched root does not name its writer. Unchanged
-endpoints do not rule out a write that was undone or happened outside the
-observed scope.
+run, not which process wrote it: an edit made elsewhere meanwhile gives the same
+verdict. Unchanged endpoints do not rule out a write that was undone or happened
+outside the observed scope.
 
 ## Effect observation
 
@@ -68,15 +75,12 @@ every *baseline* exclude, such as `node_modules` and `target`; `build`, `dist`,
 Deleting or changing watched state after a reusable run misses
 (`effect-state-differs`); a root that cannot be observed safely is never
 reusable (`effect-state-unavailable`). An exclude you add yourself is not
-watched: see "Effect roots vs excludes" below. A hit covers observed inputs and
-the project-local observation policy; by default not files outside the project
-root, and never network services, clocks, or home-directory config.
+watched: see "Effect roots vs excludes" below.
 
 ## Latency diagnostics
 
-A note appears only for a cause awa can name, past the shared interactive
-threshold, at most two per invocation. Neither cause is a misconfiguration or
-can be disabled:
+A note appears only for a cause awa can name, past the interactive threshold,
+at most two per invocation; neither is a misconfiguration or can be disabled:
 
 - `large-effect-root` (`run.effect-observation`, hint `record-mode`, absent
   under `--record`) — a watched generated-output root dominated state observation.
@@ -84,13 +88,13 @@ can be disabled:
   the inputs was slow enough to notice; a hit pays it too.
 
 Both appear on `run`, `run explain`, `run ls`, and `status` (JSON:
-`data.diagnostics.performance[]`). Note and hint text, count meanings, and the
-safe response are in [awa help troubleshooting](troubleshooting.md).
+`data.diagnostics.performance[]`); text, counts, and safe responses:
+[awa help troubleshooting](troubleshooting.md).
 
 ## Display and flags
 
-`--display` changes only this invocation's terminal output, never capture, the
-key, or the exit code; the other flags below change execution or caching:
+`--display` changes only terminal output, never capture, the key, or the exit;
+the other flags change execution or caching:
 
 ```text
 --display full            default; stream/replay the full output
@@ -111,9 +115,9 @@ the terminal, and piped or redirected input is passed through; both are unkeyed,
 so the run is not reusable (`stdin-not-keyed`).
 
 `--stdin null` gives the command EOF whatever awa's input is, and keys the run
-as if its input were the null device; other reuse conditions still apply. Use it
-only when the command reads no input. awa leaves its own input unread, so an
-upstream producer may block or get a broken pipe. Not with `--allow-tty`.
+as if its input were the null device. Use it only when the command reads no
+input. awa leaves its own input unread, so an upstream producer may block or get
+a broken pipe. Not with `--allow-tty`.
 
 ## Footer and inline diagnosis
 
@@ -126,12 +130,12 @@ inspect: awa run show <full-run-id> --tail 200
 
 The summary names the state (`stored`, `hit (replay)`, `record-only`,
 `uncached`), short id, exit, duration and cwd, plus `not-reusable(<reason>)`
-for a technical reason; `--record`/`--no-cache` is named by its state. A tail
-is a window, not the full or permanent log; an unrecorded run gets no `inspect:`.
-Lines appear only as needed: validation/probe facts, truncation, skipped
-inputs, a mutation warning with exact `compare:` if recorded, and a nearest-run
-diagnosis ending in `awa run ls --near`, or `run show <id> --tail 50` for a
-deliberate recording. For a stored run's reuse now,
+for a technical reason; only `--record`/`--no-cache` show `record-only` alone.
+A tail is a window, not the full or permanent log; an unrecorded run gets no
+`inspect:`. Lines appear only as needed: validation/probe facts, truncation,
+skipped inputs, a mutation warning with `compare:`, and a nearest-run diagnosis
+ending in `awa run ls --near`, or `run show <id> --tail 50` for a deliberate
+recording. For a stored run's reuse now,
 `awa run explain --from-run <id> --to-now` uses today's config and environment,
 not the past mode or decision, and runs no probes.
 
@@ -185,17 +189,17 @@ failed-not-cached         the command failed and policy declines to cache it
 ## Inspect and explain
 
 ```text
-awa run log --command <text>  history of executions, any reuse state, newest first
+awa run log --command <text>  execution history, any reuse state, newest first
 awa run show <run-id>         metadata only: exit, reuse, stream byte counts
 awa run show <run-id> --tail 200   captured output; or --stdout, --stderr
 awa run ls                    runs reusable for the current state
-awa run ls --near             also recent non-reusable candidates: reason, changed-path sample
-awa run explain -- <command>  the cache decision, without running
+awa run ls --near             also recent non-reusable runs and why
+awa run explain --stdin null -- <command>   decision, no run (--stdin null: no input)
 ```
 
-`run ls` and `run explain` assess reuse now; they are not history. A run
-missing from `ls` is still in `run log`, and a failed or record-only run is
-read without changing any cache policy. `--last` instead of an id selects the
+`run ls` and `run explain` assess reuse now, not history. A run missing from
+`ls` is still in `run log`; a failed or record-only run is read without any
+cache-policy change. `--last` instead of an id selects the
 newest run. Finding and reading runs: [awa help inspect](inspect.md).
 
 None of these runs identity probes. If [validation policy](validation.md)
@@ -212,20 +216,17 @@ probes, observation, cache lookup, replay or execution; explain says `refused`
 
 Captured stdout/stderr is stored verbatim and never redacted, so a printed
 secret is stored. Output over the capture limit is stored truncated, and the
-footer, replay, and `run show` state the omitted byte count. The child does not
-inherit your environment: it gets the built-in baseline (your locale
-unchanged), what `env_allowlist` adds, the names a matching `required_env`
-declaration requires, and the advisory marker `AWA_RUN=1`, all keyed; passed
-values are stored only as a redacted identity. See
+footer, replay, and `run show` state the omitted byte count. The child gets
+only the built-in baseline (locale unchanged), `env_allowlist`, names a
+matching `required_env` requires, and `AWA_RUN=1`, all keyed; passed values
+are stored only as a redacted identity. See
 [awa help privacy](privacy.md).
 
 <!-- awa:include effect-vs-exclude -->
 
 ## See also
 
-- [awa help validation](validation.md)
 - [awa help record](record.md)
 - [awa help refs](refs.md)
 - [awa help ignores](ignores.md)
 - [awa help config](../reference/configuration.md)
-- [awa help privacy](privacy.md)

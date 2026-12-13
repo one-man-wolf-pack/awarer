@@ -100,12 +100,19 @@ pre-restore state of an uncommitted worktree disposable, so only the age rule
 applies. An observation protected by an in-flight restore is retained, and one
 that cannot be read blocks the blob sweep rather than being guessed at.
 
-## Narrowing what a run considers
+## Narrowing or overriding what a run considers
 
 ```text
 --committed             also reclaim WIP evidence from before the current commit
---older-than <dur>      only consider state older than a duration (e.g. 30d)
+--older-than <dur>      replace the age windows for this invocation (e.g. 30d)
 ```
+
+`--older-than` is not only a narrowing. For this invocation it replaces
+`keep_runs_for` and `keep_restores_for` with `<dur>`, so a value shorter than
+either window removes more: `--older-than 1d` can reclaim a restore's undo
+observation that `keep_restores_for` would still keep. For checkpoints it adds
+an age floor on top of `latest` and `keep_last_checkpoints`. Preview the exact
+set with `awa gc --older-than <dur> --dry-run` before the destructive run.
 
 Per-subsystem restrictions and the retention override are listed in the
 generated [gc command reference](../commands/gc.md); this page covers when to
@@ -162,11 +169,11 @@ not speak is intact evidence with an unknown reference model: nothing can prove
 what it points at, so deleting it could orphan or destroy referenced content. It
 is retained under `checkpoint-incompatible`, `run-incompatible`, or
 `restore-incompatible`, the blob sweep
-stands down, and `awa gc` exits with the state-action-required code. Resolving it
-is a deliberate act: drop a single stored run with `awa run rm <id>`, or reset the
-store by deleting the evidence directories under `.awa/` and running `awa init`
-(see [awa help install](install.md)). Delete those directories rather than `.awa/`
-itself, which would take your private `.awa/config.toml` with it.
+stands down, and `awa gc` exits with the state-action-required code. Such a
+record normally comes from a newer awa: run `gc` with that binary, which can read
+it (see [awa help install](install.md)). Removing it instead is your explicit
+decision, never an upgrade step: `awa run rm <id>` drops one stored run, and
+there is no command that deletes one checkpoint.
 
 ## What the byte figures count
 

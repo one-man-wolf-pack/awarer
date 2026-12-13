@@ -22,8 +22,8 @@ type ExitCode int
 const (
 	// Success: the command completed without error.
 	ExitSuccess ExitCode = 0
-	// GenericError: completed with differences, failed validation, or a
-	// generic error.
+	// GenericError: a generic awa command failure. It does not mean "differences
+	// found": comparisons report differences with success.
 	ExitGenericError ExitCode = 1
 	// UsageError: invalid CLI usage (unknown command, bad flag).
 	ExitUsageError ExitCode = 2

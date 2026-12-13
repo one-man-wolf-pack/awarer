@@ -74,8 +74,9 @@ brew uninstall awarer
 ```
 
 Homebrew compiles the same immutable release tag and commit the archives below
-are built from, and the binary it produces reports that same version. It is not
-byte-identical to an archive, because it was compiled on your machine: the
+are built from, and the binary it produces reports that same version. Its bytes
+still differ from the archive's binary: the formula builds with Homebrew's Go and
+passes the linker flags in another order, and either changes the output. The
 checksummed GitHub Release archives stay the authority for which versions exist
 and what prebuilt bytes they contain. Homebrew covers macOS and Linux — use the
 archive on Windows and FreeBSD.
@@ -92,6 +93,11 @@ https://github.com/one-man-wolf-pack/awarer/releases
 
 The first is the source repository, the second is where the release assets live
 and is the authority for the archives described below.
+
+A release appears before its assets are attached, and a failed publication can
+leave it visible without them. Install from an archive only when the release
+lists every target's archive and the checksum file; otherwise wait, or use the
+previous complete release.
 
 Archives are named
 `awa_<version>_<goos>_<goarch>.tar.gz`, except Windows, which uses
@@ -149,6 +155,29 @@ Signing and attestation are deliberately out of scope for now. The current
 provenance is the checksum file plus the binary's own version and commit
 stamping.
 
+## Rebuilding a release to compare
+
+An independent check is a rebuild: compile the tagged source with the release's
+build inputs and compare your binary with the one inside the archive, not with
+the archive file. The inputs are the release tag, a clean checkout of it, the Go
+version the release binary reports in `awa version`, and the flags in that tag's
+`.goreleaser.yaml`. For tag `v1.2.3` on `linux/amd64`, with those flags:
+
+```text
+git clone https://github.com/one-man-wolf-pack/awarer.git
+cd awarer && git checkout v1.2.3
+GOTOOLCHAIN=<go-version-from-awa-version> CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -o awa \
+  -ldflags "-X awarer/internal/app.versionStamp=awa.version=v1.2.3 -s -w" ./cmd/awa
+sha256sum awa <path-to-extracted-awa>
+```
+
+Matching digests are evidence from your rebuild, not a signature or attestation.
+A different Go version, flag or flag order, target, a modified or extracted
+source tree (no VCS stamp), or a Homebrew build produces different bytes, so a
+mismatch from changed inputs proves nothing about the release. Byte-identical
+output from arbitrary builds, and reproducible archive files, are not promised.
+
 ## Build from source
 
 ```text
@@ -169,63 +198,60 @@ whatever it is.
 
 ## Upgrade
 
-`awa` keeps no global state, no user-level configuration directory, and no
-registry: upgrading is replacing the binary. Nothing has to be migrated before
-or after.
+Upgrading is replacing the binary, through Homebrew or a newer archive as above.
+There is no daemon, registry, or migration step, and nothing to delete or reset
+before or after.
 
-Project state is per project and is not touched by installing a new binary: your
-worktree, `awa.toml`, and `.awaignore` are files a new binary simply reads.
+Project state lives in the project: your worktree, `awa.toml`, `.awaignore`, and
+`.awa/`. The one per-user exception is opt-in: approved identity probes are
+recorded as a grant in the OS user config directory, under `awa/probe-grants`
+([awa help validation](validation.md)), and an upgrade leaves it in place.
 
-Existing evidence is a different question, and nothing is migrated. A record
-declaring a schema this awa cannot read is not upgraded in place and is never
-reusable; it is diagnosed rather than silently reinterpreted, and it is kept:
-
-- `awa doctor` reports it under its own finding, so an unreadable schema is
-  diagnosed separately from corruption, and it neither migrates nor quarantines
-  the record;
-- `awa gc` will not reclaim it. Nothing can prove what a record awa cannot decode
-  references, so deleting it is not a safe automatic act: it is retained, the
-  blob sweep stands down, and `gc` exits asking for a decision.
-
-Clearing it is therefore always deliberate. Remove a single stored run with
-`awa run rm <id>`; there is no command that deletes one checkpoint. The recovery
-awa itself recommends is a fresh store.
-
-Reset it like this, in this order:
-
-1. Stop anything still using the project — a running `awa run`, a collector, an
-   agent shell. The reset removes `.awa/locks`, and deleting a live process's
-   lock is how you get a half-recreated store rather than a clean one.
-2. Change to the project root. Every path below is relative to it, so running
-   them from a subdirectory quietly deletes nothing, or the wrong project.
-3. Delete the evidence and runtime directories:
-
-```text
-.awa/checkpoints  .awa/runs  .awa/restores  .awa/store  .awa/indexes
-.awa/locks        .awa/logs
-```
-
-4. Run `awa init`.
-
-Delete those directories, not `.awa/` itself. The state directory also holds your
-private `.awa/config.toml` layer and the awa-owned `.awa/.gitignore` guard, and
-removing the parent takes both with it. Resetting this way loses the local
-history and leaves your worktree, git history, committed `awa.toml`,
-`.awaignore`, and local config untouched. (Deleting `.awa/` outright is still the
-right move when you want the evidence *and* the private config gone — see
-[awa help privacy](privacy.md).)
-
-So plan an upgrade as "the binary changes, the evidence may need cleaning up", not
-as "everything keeps working". After an upgrade, or after a repository was moved,
-copied, or restored from a backup, run:
+Retained evidence from every public release since `v0.1.0` stays readable after
+an upgrade, with no reset or reinitialization, and configuration those releases
+accepted is still read, apart from narrow corrections the release notes name.
+An older record keeps the capabilities it was written with
+and is not rewritten to gain newer ones, such as path coverage
+([awa help restore](restore.md)). After an upgrade, or after a repository was
+moved, copied, or restored from a backup, run:
 
 ```text
 awa doctor
 ```
 
-Downgrading is the same operation in reverse, with one caveat: a newer store may
-contain records an older binary reports as unreadable rather than migrating them
-backwards.
+A record in a format this awa does not read is incompatible, not corrupt:
+`*-incompatible-format` in doctor, `*-incompatible` in `gc`. It normally comes
+from a newer awa — after a downgrade, or with two versions installed (ask each
+tool's `awa version`). The answer is a binary that reads it, not deletion. Until
+then it is kept: never reusable, migrated, or quarantined, and `awa gc` neither
+reclaims it nor sweeps blobs while it remains.
+
+A malformed record in a supported format is corruption: doctor names it, and
+[awa help troubleshooting](troubleshooting.md) covers the next step. Removing
+retained evidence is never part of an upgrade; `awa run rm <id>` removes one
+stored run when you choose to.
+
+Downgrading is replacing the binary with an older one. Records a newer awa wrote
+stay unreadable to it, and intact, until a version that reads them returns.
+
+## Discarding all local history
+
+Nothing above needs this. Do it only when you deliberately want the project's
+whole local history gone:
+
+1. Stop every awa process using the project — a running `awa run`, a `gc`, an
+   agent shell. Deleting a live process's lock can leave a half-written store.
+2. Change to the project root, the directory that contains `.awa/`, and delete
+   that directory there:
+
+```text
+rm -rf .awa
+```
+
+This permanently loses every checkpoint, every run and its captured output,
+every restore undo observation, and the private `.awa/config.toml` layer. Your
+worktree, git history, `awa.toml`, `.awaignore`, and any probe grant outside the
+project stay. The next `awa init` creates an empty store.
 
 ## See also
 
