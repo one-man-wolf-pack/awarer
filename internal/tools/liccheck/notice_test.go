@@ -41,7 +41,7 @@ func stubbedModule(t *testing.T, mod moduleID, files map[string]string) (*eviden
 	}
 	digests["PROJECT-LICENSE"] = hasher.HashBytes([]byte("Apache text\n")).String()
 
-	return &evidence{root: dir, hasher: hasher, dirs: map[string]string{mod.String(): dir}}, digests
+	return &evidence{mod: goModule{root: dir, modCache: dir}, hasher: hasher, dirs: map[string]string{mod.String(): dir}}, digests
 }
 
 // parseDigest turns a recorded digest string into the value a reviewed text carries.

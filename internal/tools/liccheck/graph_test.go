@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -29,8 +30,12 @@ func TestGoEnvPinsHermeticPolicyOverAmbient(t *testing.T) {
 	t.Setenv("GOARM64", "v9.0")
 	t.Setenv("GOEXPERIMENT", "cgocheck2")
 	t.Setenv("GOFIPS140", "latest")
+	t.Setenv("GOMODCACHE", "/tmp/evil.modcache")
+	t.Setenv("GONOPROXY", "*")
+	t.Setenv("GOPRIVATE", "*")
 
-	env, err := goEnv("linux", "arm64")
+	modCache := filepath.Join(t.TempDir(), "modcache")
+	env, err := goEnv("linux", "arm64", modCache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +56,9 @@ func TestGoEnvPinsHermeticPolicyOverAmbient(t *testing.T) {
 		"GOARM64":      "v8.0",
 		"GOEXPERIMENT": "",
 		"GOFIPS140":    "off",
+		"GOMODCACHE":   modCache,
+		"GONOPROXY":    "",
+		"GOPRIVATE":    "",
 		"GOOS":         "linux",
 		"GOARCH":       "arm64",
 	}
@@ -82,17 +90,41 @@ func TestGoEnvPinsHermeticPolicyOverAmbient(t *testing.T) {
 	}
 }
 
-// TestGoEnvRejectsInvalidTargets proves a caller cannot smuggle a blank or corrupt
-// target through the only inputs the API accepts.
-func TestGoEnvRejectsInvalidTargets(t *testing.T) {
-	for _, tc := range []struct{ goos, goarch string }{
-		{"", "arm64"},
-		{"linux", ""},
-		{"li nux", "arm64"},
-		{"linux", "arm=64"},
+// TestFixedEnvWinsUnderTheHostNameRule proves no spelling of a fixed name survives
+// beside the fixed value. Windows names are case-insensitive and Go honours the last
+// duplicate, so a "GoProxy" left after the fixed entry would win there; elsewhere it is
+// a different variable that Go never reads, and is left alone.
+func TestFixedEnvWinsUnderTheHostNameRule(t *testing.T) {
+	base := []string{"=C:=C:\\work", "=D:=D:\\", "GOPROXY=direct", "Path=C:\\bin", "GoProxy=direct", "goproxy=direct"}
+	set := map[string]string{"GOPROXY": "off"}
+	for _, tc := range []struct {
+		foldCase bool
+		want     []string
+	}{
+		{true, []string{"=C:=C:\\work", "=D:=D:\\", "Path=C:\\bin", "GOPROXY=off"}},
+		{false, []string{"=C:=C:\\work", "=D:=D:\\", "Path=C:\\bin", "GoProxy=direct", "goproxy=direct", "GOPROXY=off"}},
 	} {
-		if _, err := goEnv(tc.goos, tc.goarch); err == nil {
-			t.Errorf("goEnv(%q,%q): want error", tc.goos, tc.goarch)
+		if got := overrideEnv(base, set, tc.foldCase); !slices.Equal(got, tc.want) {
+			t.Errorf("overrideEnv(foldCase=%v) = %q, want %q", tc.foldCase, got, tc.want)
+		}
+	}
+}
+
+// TestGoEnvRejectsInvalidInputs proves a caller cannot smuggle a blank or corrupt
+// target, or a module cache that depends on the child's working directory, through the
+// only inputs the API accepts.
+func TestGoEnvRejectsInvalidInputs(t *testing.T) {
+	abs := t.TempDir()
+	for _, tc := range []struct{ goos, goarch, modCache string }{
+		{"", "arm64", abs},
+		{"linux", "", abs},
+		{"li nux", "arm64", abs},
+		{"linux", "arm=64", abs},
+		{"linux", "arm64", ""},
+		{"linux", "arm64", "relative/modcache"},
+	} {
+		if _, err := goEnv(tc.goos, tc.goarch, tc.modCache); err == nil {
+			t.Errorf("goEnv(%q,%q,%q): want error", tc.goos, tc.goarch, tc.modCache)
 		}
 	}
 }
@@ -156,8 +188,8 @@ func TestUnionPreservesPerTargetReachability(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping live go list under -short")
 	}
-	root := testRoot(t)
-	union, err := collectProduction(context.Background(), root, releaseTargets)
+	gm := testModule(t)
+	union, err := collectProduction(context.Background(), gm, releaseTargets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +205,7 @@ func TestUnionPreservesPerTargetReachability(t *testing.T) {
 
 	// The same module read from one target alone must carry only that target, so the
 	// union above is a fold of per-target evidence rather than a single broad query.
-	mods, err := productionModules(context.Background(), root, "windows/amd64")
+	mods, err := productionModules(context.Background(), gm, "windows/amd64")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -28,15 +29,25 @@ func testRoot(t *testing.T) string {
 	return root
 }
 
-// liveEvidence resolves the real module cache once per test.
-func liveEvidence(t *testing.T) (string, *evidence) {
+// testModule resolves the module and its effective module cache as the tool does.
+func testModule(t *testing.T) goModule {
 	t.Helper()
-	root := testRoot(t)
-	ev, err := newEvidence(context.Background(), root)
+	gm, err := openModule(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return root, ev
+	return gm
+}
+
+// liveEvidence resolves the real module cache once per test.
+func liveEvidence(t *testing.T) (string, *evidence) {
+	t.Helper()
+	gm := testModule(t)
+	ev, err := newEvidence(context.Background(), gm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gm.root, ev
 }
 
 func committedManifestPath(root string) string {
@@ -86,7 +97,7 @@ func TestCommittedManifestPassesBothScopes(t *testing.T) {
 	root, ev := liveEvidence(t)
 	for _, scope := range []string{"fast", "full"} {
 		t.Run(scope, func(t *testing.T) {
-			if err := check(context.Background(), root, ev, scope, committedManifestPath(root), committedNoticePath(root)); err != nil {
+			if err := check(context.Background(), ev, scope, committedManifestPath(root), committedNoticePath(root)); err != nil {
 				t.Fatalf("the committed manifest must pass the %s check: %v", scope, err)
 			}
 		})
@@ -185,10 +196,14 @@ func TestReconcileDoesNotCallARejectedRowMissing(t *testing.T) {
 }
 
 // TestUnresolvedModuleIsReportedOncePerModule guards the diagnostic for the gate's
-// most common operational failure — a cache that was never hydrated, or a version the
-// manifest names and Go did not select. Whether the module resolves is one fact, so a
-// module carrying five reviewed texts must produce one line naming it, not five
-// identical lines that push the actionable one off the top of the output.
+// most common operational failures — a cache whose source was never extracted, and a
+// version the manifest names that Go did not select. Whether the module resolves is
+// one fact, so a module carrying five reviewed texts must produce one line naming it,
+// not five identical lines that push the actionable one off the top of the output.
+//
+// The two causes need different actions, so each line must name its own: only the
+// unprepared cache is fixed by a download, and drift must not be presented as if one
+// would fix it.
 func TestUnresolvedModuleIsReportedOncePerModule(t *testing.T) {
 	mod := moduleID{path: "example.com/a", version: "v1.0.0"}
 	texts := []text{
@@ -199,15 +214,173 @@ func TestUnresolvedModuleIsReportedOncePerModule(t *testing.T) {
 		{relPath: "PATENTS", role: "patents", mustShip: true},
 	}
 	m := manifest{entries: []entry{{module: mod, texts: texts}}}
-	// An empty index is the real shape of a module that was never downloaded.
-	ev := &evidence{root: t.TempDir(), hasher: blake3hash.New(), dirs: map[string]string{}}
 
-	vs := verifyEvidence(m, ev)
-	if got := rulesOf(vs); !slices.Equal(got, []string{ruleUnresolvedModule}) {
-		t.Fatalf("reported %v, want exactly one %s for %d reviewed texts", got, ruleUnresolvedModule, len(texts))
+	cases := []struct {
+		name         string
+		dirs         map[string]string
+		wantDownload bool
+	}{
+		// `go list -m` reports a selected module whose source was never extracted
+		// with an empty Dir rather than an error.
+		{name: "selected but not downloaded", dirs: map[string]string{mod.String(): ""}, wantDownload: true},
+		// The identity is absent when Go selected another version.
+		{name: "not in the selected graph", dirs: map[string]string{"example.com/a@v1.1.0": "/elsewhere"}},
 	}
-	if !strings.Contains(vs[0].detail, "go mod download") {
-		t.Errorf("the diagnostic does not tell the reader how to fix it: %v", vs[0])
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := &evidence{mod: goModule{root: t.TempDir(), modCache: t.TempDir()}, hasher: blake3hash.New(), dirs: tc.dirs}
+			vs := verifyEvidence(m, ev)
+			if got := rulesOf(vs); !slices.Equal(got, []string{ruleUnresolvedModule}) {
+				t.Fatalf("reported %v, want exactly one %s for %d reviewed texts", got, ruleUnresolvedModule, len(texts))
+			}
+			if got := strings.Contains(vs[0].detail, "go mod download"); got != tc.wantDownload {
+				t.Errorf("names a download = %v, want %v: %v", got, tc.wantDownload, vs[0])
+			}
+			if !tc.wantDownload && !strings.Contains(vs[0].detail, "drift") {
+				t.Errorf("the diagnostic does not name the drift: %v", vs[0])
+			}
+		})
+	}
+}
+
+// TestColdModuleCacheNamesThePreparation reads the real module graph through an empty
+// private module cache, which is the state a fresh machine or CI runner starts in.
+// Offline, the graph's go.mod files are the first thing missing; the error must keep
+// go's own reason and name the preparation that supplies both halves of the cache, and
+// the cache it must fill, rather than only the source download that leaves the graph
+// metadata absent.
+func TestColdModuleCacheNamesThePreparation(t *testing.T) {
+	cold := t.TempDir()
+	t.Setenv("GOMODCACHE", cold)
+	gm := testModule(t)
+	if gm.modCache != cold {
+		t.Fatalf("module cache = %q, want the exported %q", gm.modCache, cold)
+	}
+	_, err := newEvidence(context.Background(), gm)
+	if err == nil {
+		t.Fatal("an empty module cache resolved the graph offline")
+	}
+	for _, want := range []string{"GOPROXY=off", "go mod download", "go list -m all", cold} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the cold-cache error does not contain %q: %v", want, err)
+		}
+	}
+}
+
+// TestModuleCacheFollowsGoEnvironment pins the cache the audit reads to the one the
+// preparation commands fill. Those run with the Go environment file, the audit's own
+// commands with GOENV=off, so the location is the one fact taken from the file — and
+// only that fact: the file's other settings must not reach the audit.
+func TestModuleCacheFollowsGoEnvironment(t *testing.T) {
+	root := testRoot(t)
+	// envFile points GOENV at a private file holding lines, and clears the process
+	// values the file would otherwise lose to.
+	envFile := func(t *testing.T, lines ...string) {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "go.env")
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GOENV", p)
+		t.Setenv("GOMODCACHE", "")
+		t.Setenv("GOPATH", "")
+	}
+	resolve := func(t *testing.T) (string, error) {
+		t.Helper()
+		return moduleCache(context.Background(), root)
+	}
+
+	t.Run("GOMODCACHE from the environment file", func(t *testing.T) {
+		want := t.TempDir()
+		envFile(t, "GOMODCACHE="+want)
+		if got, err := resolve(t); err != nil || got != want {
+			t.Errorf("module cache = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("GOPATH from the environment file", func(t *testing.T) {
+		gopath := t.TempDir()
+		envFile(t, "GOPATH="+gopath)
+		want := filepath.Join(gopath, "pkg", "mod")
+		if got, err := resolve(t); err != nil || got != want {
+			t.Errorf("module cache = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("an exported GOMODCACHE wins over the file", func(t *testing.T) {
+		envFile(t, "GOMODCACHE="+t.TempDir())
+		want := t.TempDir()
+		t.Setenv("GOMODCACHE", want)
+		if got, err := resolve(t); err != nil || got != want {
+			t.Errorf("module cache = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("an unusable location fails instead of falling back", func(t *testing.T) {
+		envFile(t)
+		t.Setenv("GOMODCACHE", "relative/modcache")
+		if got, err := resolve(t); err == nil {
+			t.Errorf("a relative module cache resolved to %q; want an error", got)
+		}
+	})
+	// Go keeps whitespace that ends a cache name, so the audit must read that exact
+	// directory, not a trimmed sibling the preparation never filled.
+	t.Run("a cache name ending in a space is kept exactly", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows drops trailing spaces from path names")
+		}
+		envFile(t)
+		want := filepath.Join(t.TempDir(), "module cache ")
+		t.Setenv("GOMODCACHE", want)
+		gm, err := openModule(context.Background())
+		if err != nil || gm.modCache != want {
+			t.Fatalf("module cache = %q, %v; want %q", gm.modCache, err, want)
+		}
+		_, err = newEvidence(context.Background(), gm)
+		if err == nil || !strings.Contains(err.Error(), "module cache "+want+";") {
+			t.Errorf("want an offline failure naming %q, got %v", want, err)
+		}
+	})
+	// The file's other settings would let the audit fetch, select differently, or switch
+	// toolchains. Against an empty selected cache the audit must still fail offline with
+	// its own policy, naming that cache, rather than download what it lacks.
+	t.Run("other file settings do not reach the audit", func(t *testing.T) {
+		cold := t.TempDir()
+		envFile(t,
+			"GOMODCACHE="+cold,
+			"GOPROXY=https://proxy.golang.org",
+			"GOFLAGS=-mod=mod",
+			"GOTOOLCHAIN=go9.9.9",
+		)
+		gm, err := openModule(context.Background())
+		if err != nil {
+			t.Fatalf("locating the module: %v", err)
+		}
+		if gm.modCache != cold {
+			t.Fatalf("module cache = %q, want %q", gm.modCache, cold)
+		}
+		_, err = newEvidence(context.Background(), gm)
+		if err == nil || !strings.Contains(err.Error(), "GOPROXY=off") || !strings.Contains(err.Error(), cold) {
+			t.Errorf("want an offline failure naming %s, got %v", cold, err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(cold, "cache", "download")); len(entries) > 0 {
+			t.Errorf("the audit downloaded into the selected cache: %d entries", len(entries))
+		}
+	})
+}
+
+// TestOfflineAuditRefusesDirectModuleLookup reads a cold cache with an ambient
+// setting that exempts every module from the proxy. Go would then fetch directly from
+// version control even with GOPROXY=off; GOVCS=*:off makes such an attempt fail
+// visibly instead of reaching the network, so the audit must stop at the proxy.
+func TestOfflineAuditRefusesDirectModuleLookup(t *testing.T) {
+	for _, name := range []string{"GONOPROXY", "GOPRIVATE"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GOMODCACHE", t.TempDir())
+			t.Setenv("GOVCS", "*:off")
+			t.Setenv(name, "*")
+			_, err := newEvidence(context.Background(), testModule(t))
+			if err == nil || !strings.Contains(err.Error(), "module lookup disabled by GOPROXY=off") || strings.Contains(err.Error(), "GOVCS") {
+				t.Errorf("want the proxy refusal without a direct lookup, got %v", err)
+			}
+		})
 	}
 }
 
@@ -250,10 +423,10 @@ func TestFastScopeMakesNoTargetSetClaim(t *testing.T) {
 		}
 		raw.Entries[i].Targets = kept
 	})
-	if err := check(context.Background(), root, ev, "fast", manifest, committedNoticePath(root)); err != nil {
+	if err := check(context.Background(), ev, "fast", manifest, committedNoticePath(root)); err != nil {
 		t.Errorf("fast scope must not claim target-set evidence it cannot observe: %v", err)
 	}
-	if err := check(context.Background(), root, ev, "full", manifest, committedNoticePath(root)); err == nil {
+	if err := check(context.Background(), ev, "full", manifest, committedNoticePath(root)); err == nil {
 		t.Fatal("full scope must reject a target set that disagrees with the union")
 	}
 }
@@ -279,7 +452,7 @@ func TestObservedModuleMustBeManifested(t *testing.T) {
 	if err := update(manifest, notice, ev); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(context.Background(), root, ev, "fast", manifest, notice); err == nil {
+	if err := check(context.Background(), ev, "fast", manifest, notice); err == nil {
 		t.Fatal("a production module with no reviewed entry must fail the fast check")
 	}
 }
@@ -299,14 +472,14 @@ func TestEvidenceIsKeyedByExactIdentity(t *testing.T) {
 	mod := moduleID{path: "modernc.org/sqlite", version: "v1.0.0"}
 	if _, _, err := ev.read(mod, "LICENSE"); err == nil {
 		t.Error("reading a non-selected version must fail closed, not fall back to the current version")
-	} else if !strings.Contains(err.Error(), "not found in the local cache") {
+	} else if !strings.Contains(err.Error(), "not in the selected module graph") {
 		t.Errorf("the diagnostic does not name the identity miss: %v", err)
 	}
 
 	manifest := editedManifest(t, root, func(raw *rawManifest) {
 		raw.Entries[entryIndex(t, *raw, "modernc.org/sqlite")].Version = "v1.0.0"
 	})
-	if err := check(context.Background(), root, ev, "fast", manifest, committedNoticePath(root)); err == nil {
+	if err := check(context.Background(), ev, "fast", manifest, committedNoticePath(root)); err == nil {
 		t.Fatal("a manifest naming a version Go did not select must fail the check")
 	}
 }
@@ -324,7 +497,7 @@ func TestReviewedEvidenceDriftFails(t *testing.T) {
 			i := entryIndex(t, *raw, "modernc.org/sqlite")
 			raw.Entries[i].Texts[0].Digest = "blake3:" + strings.Repeat("a", 64)
 		})
-		if err := check(context.Background(), root, ev, "fast", manifest, committedNoticePath(root)); err == nil {
+		if err := check(context.Background(), ev, "fast", manifest, committedNoticePath(root)); err == nil {
 			t.Fatal("a reviewed digest that no longer describes the pinned bytes must fail")
 		}
 	})
@@ -334,7 +507,7 @@ func TestReviewedEvidenceDriftFails(t *testing.T) {
 			i := entryIndex(t, *raw, "modernc.org/sqlite")
 			raw.Entries[i].Texts[0].Path = "NO-SUCH-LICENSE-FILE"
 		})
-		if err := check(context.Background(), root, ev, "fast", manifest, committedNoticePath(root)); err == nil {
+		if err := check(context.Background(), ev, "fast", manifest, committedNoticePath(root)); err == nil {
 			t.Fatal("a reviewed license file missing from the pinned module must fail")
 		}
 	})
@@ -343,7 +516,7 @@ func TestReviewedEvidenceDriftFails(t *testing.T) {
 		manifest := editedManifest(t, root, func(raw *rawManifest) {
 			raw.ProjectLicense.Digest = "blake3:" + strings.Repeat("b", 64)
 		})
-		if err := check(context.Background(), root, ev, "fast", manifest, committedNoticePath(root)); err == nil {
+		if err := check(context.Background(), ev, "fast", manifest, committedNoticePath(root)); err == nil {
 			t.Fatal("a project LICENSE that changed since review must fail")
 		}
 	})
@@ -412,7 +585,7 @@ func TestCheckDetectsNoticeTamperWithoutMutating(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := check(context.Background(), root, ev, "fast", committedManifestPath(root), tampered); err == nil {
+	if err := check(context.Background(), ev, "fast", committedManifestPath(root), tampered); err == nil {
 		t.Fatal("a tampered notice must fail the check")
 	}
 	after, err := os.ReadFile(tampered)
@@ -435,7 +608,7 @@ func TestUpdateFailsClosedLeavesFileUnchanged(t *testing.T) {
 	if err := os.WriteFile(out, original, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	unresolved := &evidence{root: filepath.Join(t.TempDir(), "no-such-root"), hasher: blake3hash.New(), dirs: map[string]string{}}
+	unresolved := &evidence{mod: goModule{root: filepath.Join(t.TempDir(), "no-such-root"), modCache: t.TempDir()}, hasher: blake3hash.New(), dirs: map[string]string{}}
 	if err := update(committedManifestPath(root), out, unresolved); err == nil {
 		t.Fatal("update must fail when evidence cannot be materialized")
 	}

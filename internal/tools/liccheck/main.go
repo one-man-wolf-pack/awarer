@@ -84,14 +84,14 @@ func run(ctx context.Context, mode, scope, manifestPath, noticesPath, output str
 		return fmt.Errorf("unknown mode %q (want check or update)", mode)
 	}
 
-	root, err := moduleRoot()
+	gm, err := openModule(ctx)
 	if err != nil {
 		return err
 	}
 	// newEvidence resolves the module-cache index under the cancellable context, so
 	// the whole audit can be interrupted mid-resolution and no unprepared store can be
 	// used.
-	ev, err := newEvidence(ctx, root)
+	ev, err := newEvidence(ctx, gm)
 	if err != nil {
 		return err
 	}
@@ -102,12 +102,12 @@ func run(ctx context.Context, mode, scope, manifestPath, noticesPath, output str
 		}
 		return update(manifestPath, output, ev)
 	}
-	return check(ctx, root, ev, scope, manifestPath, noticesPath)
+	return check(ctx, ev, scope, manifestPath, noticesPath)
 }
 
 // check validates the manifest against the observed production graph and the pinned
 // source bytes, then confirms the committed notice is current. It writes nothing.
-func check(ctx context.Context, root string, ev *evidence, scope, manifestPath, noticesPath string) error {
+func check(ctx context.Context, ev *evidence, scope, manifestPath, noticesPath string) error {
 	raw, err := loadManifest(manifestPath)
 	if err != nil {
 		return err
@@ -119,7 +119,7 @@ func check(ctx context.Context, root string, ev *evidence, scope, manifestPath, 
 	if full {
 		targets = releaseTargets
 	}
-	union, err := collectProduction(ctx, root, targets)
+	union, err := collectProduction(ctx, ev.mod, targets)
 	if err != nil {
 		return err
 	}

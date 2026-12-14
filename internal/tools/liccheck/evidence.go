@@ -23,13 +23,18 @@ import (
 var errTextMissing = errors.New("license text missing from module")
 
 // evidence reads license/attribution bytes from the read-only Go module cache. It
-// never writes and never reaches the network: a module absent from the local cache is
-// an error telling the caller to run `go mod download`, so what a release gate reads
-// is exactly the pinned bytes Go already selected.
+// never writes and never reaches the network: a selected module whose source is absent
+// from the local cache is an error naming the preparation that supplies it, so what a
+// release gate reads is exactly the pinned bytes Go already selected.
 type evidence struct {
-	root   string
+	// mod is the module the evidence belongs to, with the module cache that every
+	// offline read of the audit uses.
+	mod    goModule
 	hasher *blake3hash.Hasher
-	dirs   map[string]string
+	// dirs maps every identity in the selected graph to its extracted cache
+	// directory, which is empty when Go knows the module but its source was never
+	// downloaded.
+	dirs map[string]string
 }
 
 // newEvidence resolves the module-directory index under ctx and returns a ready
@@ -42,9 +47,9 @@ type evidence struct {
 // cannot silently read the directory of the currently selected module@new-version:
 // the identity is simply not found, so version and replacement drift fail closed
 // before any file is read.
-func newEvidence(ctx context.Context, root string) (*evidence, error) {
-	e := &evidence{root: root, hasher: blake3hash.New(), dirs: map[string]string{}}
-	out, err := runGo(ctx, root, runtime.GOOS, runtime.GOARCH, "list", "-m", "-json", "all")
+func newEvidence(ctx context.Context, gm goModule) (*evidence, error) {
+	e := &evidence{mod: gm, hasher: blake3hash.New(), dirs: map[string]string{}}
+	out, err := runGo(ctx, gm, runtime.GOOS, runtime.GOARCH, "list", "-m", "-json", "all")
 	if err != nil {
 		return nil, err
 	}
@@ -56,8 +61,11 @@ func newEvidence(ctx context.Context, root string) (*evidence, error) {
 		} else if err != nil {
 			return nil, fmt.Errorf("decoding go list -m output: %w", err)
 		}
-		id, dir, ok := identityAndDir(m)
-		if ok && dir != "" {
+		// An identity is recorded even without a directory: `go list -m` reports a
+		// module whose source was never extracted with an empty Dir rather than an
+		// error, and keeping it is what lets dirOf tell an unprepared cache from a
+		// manifest that names something Go did not select.
+		if id, dir, ok := identityAndDir(m); ok {
 			e.dirs[id.String()] = dir
 		}
 	}
@@ -104,14 +112,19 @@ func (e *evidence) read(mod moduleID, relPath string) ([]byte, hashing.TreeHash,
 	return data, e.hasher.HashBytes(data), nil
 }
 
-// dirOf returns the extracted cache directory for an exact module identity. A miss
-// means the identity Go selected is not the one being asked for, or the module was
-// never downloaded — both are properties of the module, not of any file inside it, so
-// a caller checking several texts asks once rather than once per text.
+// dirOf returns the extracted cache directory for an exact module identity. The two
+// misses need different actions: an identity Go selected but never extracted is an
+// unprepared cache, which a download fixes, while an identity outside the selected
+// graph is version or replacement drift between go.mod and the reviewed manifest,
+// which no download can fix. Both are properties of the module, not of any file inside
+// it, so a caller checking several texts asks once rather than once per text.
 func (e *evidence) dirOf(mod moduleID) (string, error) {
 	dir, ok := e.dirs[mod.String()]
-	if !ok || dir == "" {
-		return "", fmt.Errorf("module %s not found in the local cache (version/replacement drift, or not downloaded); run `go mod download` and re-run `just check`", mod)
+	if !ok {
+		return "", fmt.Errorf("module %s is not in the selected module graph (version or replacement drift between go.mod and the reviewed manifest); review the change — downloading cannot supply it", mod)
+	}
+	if dir == "" {
+		return "", fmt.Errorf("module %s is selected but its source is not in the module cache %s; run `go mod download`", mod, e.mod.modCache)
 	}
 	return dir, nil
 }
@@ -120,7 +133,7 @@ func (e *evidence) dirOf(mod moduleID) (string, error) {
 // own LICENSE). It reads from the module root — never the module cache — so the
 // project license is verified the same way third-party evidence is.
 func (e *evidence) projectLicenseDigest(relPath string) (hashing.TreeHash, error) {
-	data, err := readUnder(e.root, relPath)
+	data, err := readUnder(e.mod.root, relPath)
 	if err != nil {
 		return hashing.TreeHash{}, fmt.Errorf("project license %s: %w", relPath, err)
 	}

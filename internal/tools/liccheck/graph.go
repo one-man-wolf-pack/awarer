@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -30,17 +34,112 @@ var releaseTargets = []string{
 	"windows/amd64",
 }
 
+// goModule is the module under audit together with the module cache its offline
+// reads use. The two travel together so that no `go` invocation of the audit can run
+// against a cache other than the one preparation filled.
+type goModule struct {
+	root     string
+	modCache string
+}
+
+// openModule locates the module root and asks Go where its module cache is.
+func openModule(ctx context.Context) (goModule, error) {
+	root, err := moduleRoot()
+	if err != nil {
+		return goModule{}, err
+	}
+	modCache, err := moduleCache(ctx, root)
+	if err != nil {
+		return goModule{}, err
+	}
+	return goModule{root: root, modCache: modCache}, nil
+}
+
+// moduleCache returns the effective GOMODCACHE as `go env` resolves it for the
+// preparation commands: GOMODCACHE when set, otherwise derived from GOPATH, each taken
+// from the process environment before the Go environment file. The audit's own commands disable the
+// environment file (GOENV=off), so without this they would read the default cache
+// while preparation filled the configured one, and the missing-cache hint would name a
+// preparation that cannot help.
+//
+// Only the location is taken from the environment file; it selects where the pinned
+// bytes are looked up, not which modules are selected or which bytes are trusted —
+// identities and reviewed digests still decide that. The query fetches nothing: the
+// local toolchain answers it and module lookup is off. A failed or unusable answer is
+// an error, never a fallback to another directory.
+func moduleCache(ctx context.Context, root string) (string, error) {
+	env := withEnv(os.Environ(), map[string]string{"GOTOOLCHAIN": "local", "GOPROXY": "off"})
+	cmd := exec.CommandContext(ctx, "go", "env", "GOMODCACHE")
+	cmd.Dir = root
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("locating the module cache: go env GOMODCACHE: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	// Only the line terminator is framing; anything else, including trailing spaces, is
+	// part of the directory name Go selected.
+	dir := strings.TrimSuffix(stdout.String(), "\n")
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("locating the module cache: go env GOMODCACHE reported %q, want an absolute path", dir)
+	}
+	return dir, nil
+}
+
+// withEnv returns base with every variable named in set replaced by its fixed value.
+// Names compare as the host OS compares them: on Windows "GoProxy" is the same
+// variable as GOPROXY, and Go honours whichever duplicate comes last.
+func withEnv(base []string, set map[string]string) []string {
+	return overrideEnv(base, set, runtime.GOOS == "windows")
+}
+
+// overrideEnv is withEnv with the OS name rule explicit, so either rule can be tested
+// on any host. Every base entry whose name matches a fixed one is dropped, whatever its
+// spelling; the rest are kept as they are.
+func overrideEnv(base []string, set map[string]string, foldCase bool) []string {
+	name := func(kv string) string {
+		// A Windows name may itself start with '=' (the per-drive "=C:" entries).
+		n := kv
+		if i := strings.IndexByte(kv[min(1, len(kv)):], '='); i >= 0 {
+			n = kv[:i+min(1, len(kv))]
+		}
+		if foldCase {
+			return strings.ToUpper(n)
+		}
+		return n
+	}
+	fixed := make(map[string]bool, len(set))
+	for k := range set {
+		fixed[name(k)] = true
+	}
+	out := make([]string, 0, len(base)+len(set))
+	for _, kv := range base {
+		if !fixed[name(kv)] {
+			out = append(out, kv)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		out = append(out, k+"="+set[k])
+	}
+	return out
+}
+
 // goEnv returns a child environment for a `go` invocation targeting goos/goarch, with
 // the audit's hermetic policy applied over the current environment. The signature is
-// deliberately narrow — the only inputs are the required target values — so a caller
-// cannot pass GOWORK, GOPROXY, GOFLAGS, or any other setting that would weaken the
-// compliance invariants. The policy pins, non-overridably:
+// deliberately narrow — the only inputs are the required target values and the module
+// cache location — so a caller cannot pass GOWORK, GOPROXY, GOFLAGS, or any other
+// setting that would weaken the compliance invariants. The policy pins,
+// non-overridably:
 //
 //   - GOWORK=off             — ignore any workspace file that could change selection
 //   - GOFLAGS=-mod=readonly  — never let a check mutate go.mod/go.sum
 //   - GOENV=off              — ignore the user go env file
 //   - GOTOOLCHAIN=local      — never auto-download a different toolchain
 //   - GOPROXY=off            — offline: evidence is the pinned modules already present
+//   - GOMODCACHE=modCache    — the cache preparation filled (see moduleCache)
+//   - GONOPROXY=, GOPRIVATE= — no module is exempt from GOPROXY=off; an exempt one
+//     would be fetched directly from its version control host
 //   - CGO_ENABLED=0          — match the pure-Go release build mode
 //   - GOAMD64=v1             — baseline amd64 instruction set
 //   - GOARM64=v8.0           — baseline arm64 instruction set
@@ -64,35 +163,31 @@ var releaseTargets = []string{
 //
 // Module download is a prerequisite (like compilation) run before the gate, not
 // during it, so GOPROXY=off makes a missing module fail closed instead of fetching.
-func goEnv(goos, goarch string) ([]string, error) {
+func goEnv(goos, goarch, modCache string) ([]string, error) {
 	if !validEnvValue(goos) || !validEnvValue(goarch) {
 		return nil, fmt.Errorf("GOOS and GOARCH must be non-empty, space-free values (got %q/%q)", goos, goarch)
 	}
-	m := make(map[string]string)
-	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			m[k] = v
-		}
+	if !filepath.IsAbs(modCache) {
+		return nil, fmt.Errorf("the module cache must be an absolute path (got %q)", modCache)
 	}
-	// Fixed policy — applied last so nothing in the ambient environment can win.
-	m["GOWORK"] = "off"
-	m["GOFLAGS"] = "-mod=readonly"
-	m["GOENV"] = "off"
-	m["GOTOOLCHAIN"] = "local"
-	m["GOPROXY"] = "off"
-	m["CGO_ENABLED"] = "0"
-	m["GOAMD64"] = "v1"
-	m["GOARM64"] = "v8.0"
-	m["GOEXPERIMENT"] = ""
-	m["GOFIPS140"] = "off"
-	m["GOOS"] = goos
-	m["GOARCH"] = goarch
-	out := make([]string, 0, len(m))
-	for k, v := range m {
-		out = append(out, k+"="+v)
-	}
-	sort.Strings(out)
-	return out, nil
+	// Fixed policy — applied over the ambient environment so nothing in it can win.
+	return withEnv(os.Environ(), map[string]string{
+		"GOWORK":       "off",
+		"GOFLAGS":      "-mod=readonly",
+		"GOENV":        "off",
+		"GOTOOLCHAIN":  "local",
+		"GOPROXY":      "off",
+		"CGO_ENABLED":  "0",
+		"GOAMD64":      "v1",
+		"GOARM64":      "v8.0",
+		"GOEXPERIMENT": "",
+		"GOFIPS140":    "off",
+		"GOMODCACHE":   modCache,
+		"GONOPROXY":    "",
+		"GOPRIVATE":    "",
+		"GOOS":         goos,
+		"GOARCH":       goarch,
+	}), nil
 }
 
 // validEnvValue reports whether a GOOS/GOARCH value is non-empty and free of spaces
@@ -101,23 +196,35 @@ func validEnvValue(v string) bool {
 	return v != "" && !strings.ContainsAny(v, " \t\n=")
 }
 
-// runGo executes `go args...` in dir under the hermetic audit environment, returning
-// stdout. A failure with GOPROXY=off usually means a module is not downloaded, so the
-// go stderr is surfaced along with the fix.
-func runGo(ctx context.Context, dir, goos, goarch string, args ...string) ([]byte, error) {
-	env, err := goEnv(goos, goarch)
+// prepareHint names the preparation that supplies everything this tool reads, and
+// nothing more. The two commands fill different halves of the module cache: `go mod
+// download` extracts the source of every module a build needs, while only loading the
+// module graph (`go list -m all`) fetches the go.mod files of the rest of the graph,
+// without which `go list -m` cannot even start offline. Neither changes go.mod or
+// go.sum. It is phrased as a condition because it is appended to every go failure,
+// and not every one is a missing cache entry: a go.sum that lacks a checksum fails the
+// same way offline, and that is a change to review, not a cache to prepare.
+const prepareHint = "if the module cache is not prepared, run `go mod download` and `go list -m all` " +
+	"(network needed once; `just test`, `just check` and `just release-gate` do this themselves)"
+
+// runGo executes `go args...` in the module root under the hermetic audit environment,
+// returning stdout. A failure with GOPROXY=off usually means the module cache is not
+// prepared, so go's own error is surfaced along with the preparation that supplies it
+// and the cache it must fill.
+func runGo(ctx context.Context, gm goModule, goos, goarch string, args ...string) ([]byte, error) {
+	env, err := goEnv(goos, goarch, gm.modCache)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = dir
+	cmd.Dir = gm.root
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("go %s: %w: %s (if a module is missing, run `go mod download` first)",
-			strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("go %s: %w: %s (module cache %s; %s)",
+			strings.Join(args, " "), err, strings.TrimSpace(stderr.String()), gm.modCache, prepareHint)
 	}
 	return stdout.Bytes(), nil
 }
@@ -149,9 +256,9 @@ type observed struct {
 // ./cmd/awa for one target. This is the whole graph model: `go list -deps -json`
 // already reports the compiled closure with each package's module, version, and
 // replacement, so there is nothing left to derive.
-func productionModules(ctx context.Context, root, target string) ([]moduleID, error) {
+func productionModules(ctx context.Context, gm goModule, target string) ([]moduleID, error) {
 	goos, goarch, _ := strings.Cut(target, "/")
-	out, err := runGo(ctx, root, goos, goarch, "list", "-deps", "-json", "./cmd/awa")
+	out, err := runGo(ctx, gm, goos, goarch, "list", "-deps", "-json", "./cmd/awa")
 	if err != nil {
 		return nil, fmt.Errorf("production graph for %s: %w", target, err)
 	}
@@ -186,13 +293,13 @@ func productionModules(ctx context.Context, root, target string) ([]moduleID, er
 // target: the union never drops a single-target production obligation. A module that
 // resolves to different identities on different targets fails closed rather than
 // letting either identity stand for both.
-func collectProduction(ctx context.Context, root string, targets []string) (map[string]*observed, error) {
+func collectProduction(ctx context.Context, gm goModule, targets []string) (map[string]*observed, error) {
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("no release targets to collect")
 	}
 	union := make(map[string]*observed)
 	for _, target := range targets {
-		mods, err := productionModules(ctx, root, target)
+		mods, err := productionModules(ctx, gm, target)
 		if err != nil {
 			return nil, err
 		}
