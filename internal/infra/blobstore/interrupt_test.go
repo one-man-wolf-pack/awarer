@@ -3,9 +3,12 @@ package blobstore
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"awarer/internal/domain/blob"
 	"awarer/internal/domain/paths"
+	"awarer/internal/infra/fsx"
 )
 
 // tmpEntries lists the store's tmp directory, treating absence as empty.
@@ -98,5 +101,52 @@ func TestMaterializeCrashAfterTempLeavesOrphanNotBlob(t *testing.T) {
 	}
 	if has, err := store.Has(expected); err != nil || !has {
 		t.Fatalf("blob must exist after recovery: has=%v err=%v", has, err)
+	}
+}
+
+// TestMaterializeReportsShardSyncFailureAfterLink is the witness for the required
+// barrier on a newly linked blob's shard directory. The hook runs only after the link
+// — it first confirms the final name is already there, so a failure before the link
+// cannot stand in for it — runs the real barrier, then reports it failed. The call
+// must return that cause and no reference, remove the temp it owns, and leave the
+// visible blob alone: another writer may already be reusing it, and its survival is
+// not evidence that this call's barrier succeeded.
+func TestMaterializeReportsShardSyncFailureAfterLink(t *testing.T) {
+	store, hasher, layout := newStore(t)
+	content := []byte("linked, then the barrier fails")
+	expected := hashOf(t, hasher, content)
+	bp, err := blob.PathFor(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finalName := filepath.Base(filepath.FromSlash(bp.Rel()))
+
+	errBarrier := errors.New("injected shard directory sync failure")
+	calls := 0
+	store.syncShard = func(dir *os.File) error {
+		calls++
+		if _, _, err := fsx.LstatAt(dir, finalName); err != nil {
+			t.Fatalf("shard barrier ran before the blob was linked: %v", err)
+		}
+		if err := fsx.SyncDir(dir); err != nil {
+			t.Fatalf("real shard barrier: %v", err)
+		}
+		return errBarrier
+	}
+
+	ref, written, err := store.Materialize(expected, opener(content))
+	if !errors.Is(err, errBarrier) {
+		t.Fatalf("Materialize err = %v, want the shard barrier failure", err)
+	}
+	if calls != 1 {
+		t.Fatalf("shard barrier ran %d times, want 1", calls)
+	}
+	if written || ref != (blob.BlobRef{}) {
+		t.Fatalf("a failed barrier reported a reference: ref=%v written=%v", ref, written)
+	}
+	assertTmpEmpty(t, layout)
+	// The final name is not withdrawn: it holds complete, verified bytes.
+	if err := store.verifyExisting(expected); err != nil {
+		t.Fatalf("the linked blob was removed or damaged after the barrier failure: %v", err)
 	}
 }

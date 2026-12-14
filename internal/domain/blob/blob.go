@@ -97,6 +97,8 @@ type Store interface {
 	// hash to expected (the source moved), and ErrCorruptBlob when an already-stored
 	// blob does not hash to its address (store corruption). In both cases it leaves
 	// no new blob behind, so a checkpoint never references bytes that were not stored.
+	// A required durability barrier that fails after publication is also an error: the
+	// complete blob may stay at its address, but no reference is reported for it.
 	Materialize(expected hashing.ContentHash, open func() (io.ReadCloser, error)) (ref BlobRef, written bool, err error)
 	// Open returns a reader for an existing blob's content. The caller closes it.
 	Open(h hashing.ContentHash) (io.ReadCloser, error)

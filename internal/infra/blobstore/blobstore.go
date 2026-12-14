@@ -48,6 +48,11 @@ type FS struct {
 	// redirected by a symlinked ancestor. It is injected so a test can drive the
 	// concurrent-publish race without any package-global mutable state.
 	link func(oldDir *os.File, oldName string, newDir *os.File, newName string) error
+	// syncShard is the required barrier on the shard directory after a new blob is
+	// linked into it — fsx.SyncDir in production, including that adapter's intentional
+	// no-op where a directory sync is unsupported. It is a field only so a same-package
+	// test can fail that one barrier after a real link.
+	syncShard func(dir *os.File) error
 	// fail is a test-only fault-injection seam: nil in production (a single branch),
 	// set only from same-package _test.go. A hook returning a plain error exercises
 	// the live rollback path; returning errCrash signals the deferred cleanup to
@@ -96,7 +101,7 @@ func newWithLink(layout paths.Layout, hasher streamHasher, link func(oldDir *os.
 	if hasher == nil {
 		panic("blobstore.New: hasher must not be nil")
 	}
-	return &FS{blobsDir: layout.BlobsDir(), tmpDir: layout.TmpDir(), root: layout.Root(), hasher: hasher, link: link}
+	return &FS{blobsDir: layout.BlobsDir(), tmpDir: layout.TmpDir(), root: layout.Root(), hasher: hasher, link: link, syncShard: fsx.SyncDir}
 }
 
 // finalPath resolves the absolute on-disk path for a content hash.
@@ -200,7 +205,9 @@ func (s *FS) mkStoreDir(absDir string) (*os.File, error) {
 // blob). It returns blob.ErrHashMismatch when freshly read source bytes do not
 // hash to expected, and blob.ErrCorruptBlob when an already-stored blob does not
 // hash to its address; in both cases no blob is published, so a manifest never
-// references bytes that were not actually stored.
+// references bytes that were not actually stored. A failed shard-directory barrier
+// after the link is reported as an error, not a reference: the complete blob may
+// remain at its address, but this call never claims it was durably published.
 func (s *FS) Materialize(expected hashing.ContentHash, open func() (io.ReadCloser, error)) (ref blob.BlobRef, written bool, err error) {
 	if has, herr := s.Has(expected); herr != nil {
 		return blob.BlobRef{}, false, herr
@@ -302,7 +309,13 @@ func (s *FS) Materialize(expected hashing.ContentHash, open func() (io.ReadClose
 		}
 		return blob.BlobRef{}, false, fmt.Errorf("publishing blob: %w", err)
 	}
-	_ = shardDir.Sync()
+	// The link made complete, verified bytes visible at the final address, and another
+	// writer may already be reusing them, so a failed barrier never unlinks that name:
+	// it only refuses to report this call's publication as durable. The deferred guard
+	// still removes the temp file this call owns.
+	if err := s.syncShard(shardDir); err != nil {
+		return blob.BlobRef{}, false, fmt.Errorf("syncing blob shard directory: %w", err)
+	}
 
 	_ = fsx.RemoveAt(tmpDir, tmpName)
 	committed = true
