@@ -372,8 +372,11 @@ func validateScope(include, exclude []string) error {
 }
 
 // Compute folds the canonical encoding of the key input through the project
-// hasher into a RunKey. The same inputs always produce the same key, and the
-// length-prefixed encoding is injective, so distinct inputs cannot collide.
+// hasher into a RunKey. The same inputs always produce the same key. The
+// length-prefixed encoding is injective, so distinct inputs always yield
+// distinct canonical bytes; the digest of those bytes is a separate step whose
+// collision resistance is the hasher's property, not something this encoding
+// guarantees.
 func (in KeyInput) Compute(h hashing.Hasher) RunKey {
 	return RunKey{th: h.HashBytes(in.canonical())}
 }

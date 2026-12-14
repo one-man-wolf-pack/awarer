@@ -1,6 +1,7 @@
 package runcache_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -145,6 +146,16 @@ func TestKeySensitivity(t *testing.T) {
 		{"allow skipped", func(in *runcache.KeyInput) { in.AllowSkippedInputs = true }},
 		{"cache schema", func(in *runcache.KeyInput) { in.CacheSchemaVersion = runcache.CacheSchemaVersion + 5 }},
 		{"awa version", func(in *runcache.KeyInput) { in.AwaVersion = "9.9.9" }},
+		// Only the token changes: Compute does not validate, and no other field moves.
+		{"invocation mode", func(in *runcache.KeyInput) { in.InvocationMode = "shell" }},
+		// The same signature over one more watched root.
+		{"effect root count", func(in *runcache.KeyInput) {
+			in.Effect = observedEffectRoots(t, in.Effect.Signature(), in.Effect.RootCount()+1)
+		}},
+		// A value identity depends on the value alone, so only the name differs.
+		{"env name", func(in *runcache.KeyInput) {
+			in.Env = runcache.NewEnvironment([]runcache.EnvVar{ev(h, "CJ", "true", true)})
+		}},
 	}
 
 	for _, c := range cases {
@@ -155,6 +166,111 @@ func TestKeySensitivity(t *testing.T) {
 				t.Errorf("mutating %s did not change the key", c.name)
 			}
 		})
+	}
+}
+
+func observedEffectRoots(t testing.TB, sig runcache.EffectHash, roots int) runcache.EffectObservation {
+	t.Helper()
+	o, err := runcache.ObservedEffect(sig, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+// probedBaseline is baseline under a validation policy declaring two identity probes
+// with the given recorded facts.
+func probedBaseline(t testing.TB, h hashing.Hasher, facts ...runcache.ExternalFact) runcache.KeyInput {
+	t.Helper()
+	v, err := runcache.NewValidationScope("check", []string{"target"}, []runcache.ProbeDefinition{
+		{Label: "tool", Argv: []string{"tool", "--version"}},
+		{Label: "linker", Argv: []string{"linker", "-v"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err = v.WithFacts(facts); err != nil {
+		t.Fatal(err)
+	}
+	in := baseline(t, h)
+	in.Validation = &v
+	return in
+}
+
+// TestKeyFramingSeparatesValidNeighbours pairs valid inputs whose element bytes are
+// identical in sequence, so only the list counts and element lengths tell them apart.
+func TestKeyFramingSeparatesValidNeighbours(t *testing.T) {
+	h := newHasher(t)
+	pairs := []struct {
+		name string
+		a, b func(*runcache.KeyInput)
+	}{
+		{"adjacent include/exclude lists", func(in *runcache.KeyInput) {
+			in.IncludeScope, in.ExcludeScope = []string{"a", "b"}, []string{"c"}
+		}, func(in *runcache.KeyInput) {
+			in.IncludeScope, in.ExcludeScope = []string{"a"}, []string{"b", "c"}
+		}},
+		{"element boundary within a list", func(in *runcache.KeyInput) {
+			in.ExcludeScope = []string{"ab", "c"}
+		}, func(in *runcache.KeyInput) {
+			in.ExcludeScope = []string{"a", "bc"}
+		}},
+	}
+	for _, p := range pairs {
+		t.Run(p.name, func(t *testing.T) {
+			a, b := baseline(t, h), baseline(t, h)
+			p.a(&a)
+			p.b(&b)
+			if err := errors.Join(a.Validate(), b.Validate()); err != nil {
+				t.Fatalf("pair is not two valid inputs: %v", err)
+			}
+			if a.Compute(h) == b.Compute(h) {
+				t.Error("the pair produced one key")
+			}
+		})
+	}
+}
+
+// TestKeyProbeStatusIsKeyed changes only a recorded probe status: both statuses are
+// unavailable, so the argv and the zero fingerprint stay fixed.
+func TestKeyProbeStatusIsKeyed(t *testing.T) {
+	h := newHasher(t)
+	acquired := runcache.AcquiredFact(h.HashBytes([]byte("linker 7")))
+	denied := probedBaseline(t, h, acquired, runcache.UnavailableFact(runcache.FactDenied))
+	timedOut := probedBaseline(t, h, acquired, runcache.UnavailableFact(runcache.FactTimedOut))
+	if denied.Compute(h) == timedOut.Compute(h) {
+		t.Error("denied and timed-out probe facts produced one key")
+	}
+}
+
+// TestKeyCanonicalVectors pins the keys of two fixed inputs. Effect status and its
+// signature are coupled by construction, so no valid pair isolates the status; a fixed
+// vector does, and it also catches any reordering or reframing of the encoding. A
+// vector changes only with a deliberate key-schema change, which also bumps
+// CacheSchemaVersion. The digest itself is not claimed collision-free.
+func TestKeyCanonicalVectors(t *testing.T) {
+	h := newHasher(t)
+	unavailable := probedBaseline(t, h,
+		runcache.AcquiredFact(h.HashBytes([]byte("linker 7"))),
+		runcache.UnavailableFact(runcache.FactDenied))
+	var err error
+	if unavailable.Effect, err = runcache.UnavailableEffect(2); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []struct {
+		name string
+		in   runcache.KeyInput
+		want string
+	}{
+		{"observed effect, no policy", baseline(t, h), "blake3:82591816bf778372efb4f5a2130176e1bb6eb414bc26810abe92658f167f66bb"},
+		{"unavailable effect, probed policy", unavailable, "blake3:27f5c34970db089dbade88572c70de6ca01ab3835f296531e458560f8b97a496"},
+	} {
+		if err := v.in.Validate(); err != nil {
+			t.Fatalf("%s: vector input is invalid: %v", v.name, err)
+		}
+		if got := v.in.Compute(h).String(); got != v.want {
+			t.Errorf("%s: key = %s, want %s", v.name, got, v.want)
+		}
 	}
 }
 
