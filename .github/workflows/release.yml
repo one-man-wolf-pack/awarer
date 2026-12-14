@@ -68,14 +68,9 @@ jobs:
           echo "$RELEASE_TAG is $head, and it is on main"
 
       # The licence check `just release-gate` runs inspects the module graph with
-      # GOPROXY=off, so a populated module cache is its precondition rather than
-      # something it may fetch. Neither command writes go.sum, which the cleanliness
-      # proof below depends on.
-      - name: hydrate the selected module graph
-        run: |
-          go mod download
-          go list -m all > /dev/null
-
+      # GOPROXY=off. The gate prepares the module cache itself, once, through the
+      # justfile's `_modules`, which writes neither go.mod nor go.sum — the cleanliness
+      # proof below depends on that.
       - name: just release-gate
         run: just release-gate
 

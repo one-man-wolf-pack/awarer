@@ -151,6 +151,20 @@ package's supporting files and tests. A selection that runs no test proves
 nothing; `-v` shows what ran. `just check` and `just release-gate` stay the
 aggregates for full qualification, not a prerequisite of every change.
 
+The licence tool and its tests read the module cache offline. `just test`,
+`just check`, `just release-gate` and `just notices-update` prepare it first, once
+per invocation, so they work from an empty cache (the first run needs network
+access; go.mod and go.sum are not changed). A direct `go test ./...` or
+`go test ./internal/tools/liccheck` from an empty cache needs the same preparation
+first:
+
+```bash
+go mod download   # source of every module a build needs
+go list -m all    # go.mod files of the rest of the module graph
+```
+
+Any other focused `go test` fetches only what its package builds.
+
 The generated CLI reference is checked against
 [`internal/cli/testdata/reference.json`](internal/cli/testdata/reference.json); run
 `just reference-update` after an intended surface change.

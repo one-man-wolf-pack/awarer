@@ -75,7 +75,7 @@ default:
 
 # Run the Go test suite.
 [group('Tests')]
-test:
+test: _modules
     go test ${GO_TEST_FRESH:+-count=1} ${GO_TEST_VERBOSE:+-v} ./...
 
 # Run the high-concurrency, high-interruption acceptance scenarios.
@@ -146,7 +146,7 @@ reference-update:
 
 # Regenerate THIRD_PARTY_NOTICES after a reviewed licence-manifest change.
 [group('Generated')]
-notices-update:
+notices-update: _modules
     @go run ./internal/tools/liccheck -mode update \
         -manifest "$LICENSE_MANIFEST" -output "$THIRD_PARTY_NOTICES"
 
@@ -183,8 +183,12 @@ clean:
 # Cheapest first: a missing gofmt should not cost a full test run to discover. `test` is
 # invoked rather than declared as a dependency for that reason — a Just dependency would
 # run it before this body, ahead of every check that exists to fail first — while keeping
-# the public recipe the one owner of the suite command.
-_gate:
+# the public recipe the one owner of the suite command. It is invoked with --no-deps
+# because this recipe already depends on `_modules`: a nested `just` is a new
+# invocation, and would otherwise prepare the module cache a second time. That
+# dependency is the one step ahead of the cheap checks; on a prepared cache it is a
+# local read.
+_gate: _modules
     #!/usr/bin/env bash
     set -euo pipefail
     # The suites' Git witnesses skip when git is absent, so without this check a machine
@@ -202,7 +206,7 @@ _gate:
         exit 1
     }
     go vet ./...
-    just test
+    just --no-deps test
     go test -race ${GO_TEST_FRESH:+-count=1} ${GO_TEST_VERBOSE:+-v} ./...
     # golangci-lint logs "no go files to analyze" and still exits 0 in some versions;
     # treat loading zero packages as a failure rather than a silent pass.
@@ -216,6 +220,27 @@ _gate:
     fi
     go run ./internal/tools/refgen -check -golden "$REFERENCE_GOLDEN"
 
+# The module cache the licence tool reads offline, prepared by its readers: the suites
+# (the tool's own tests list the real graph) and the licence recipes. A Just dependency
+# runs once per invocation, so `check` and `release-gate` prepare it exactly once.
+# CI's core job is two invocations, so it prepares through `_gate` and runs its licence
+# recipe with --no-deps against that prepared cache.
+#
+# Both commands are needed. `go mod download` extracts the source of every module a
+# build needs, and only loading the module graph fetches the go.mod files of the rest
+# of it — without them an offline `go list -m all` cannot start. Neither writes go.mod or
+# go.sum, which the release workflow's cleanliness proof depends on. `go mod download
+# all` would also work but extracts the source of modules nothing builds, and `go mod
+# tidy` rewrites the inputs rather than preparing for them. Once prepared, both are
+# local reads that need no network.
+#
+# Focused checks do not depend on this: a `go test` of one package fetches only what
+# that package builds. A direct `go test ./...` or `go test ./internal/tools/liccheck`
+# from a cold cache needs these two commands first.
+_modules:
+    go mod download
+    go list -m all >/dev/null
+
 # Licence compliance, in the two scopes the gates use. `fast` validates the manifest,
 # every source-text digest, and the committed notice against the single host target;
 # `full` adds the cross-target reachability union and target-set drift, which is too
@@ -225,11 +250,11 @@ _gate:
 # interpolated into the recipe's shell text, so `just _licenses 'fast; …'` would run the
 # tail as shell before liccheck ever saw the value. The only scopes that exist are these
 # two literals.
-_licenses-fast:
+_licenses-fast: _modules
     @go run ./internal/tools/liccheck -mode check -scope fast \
         -manifest "$LICENSE_MANIFEST" -notices "$THIRD_PARTY_NOTICES"
 
-_licenses-full:
+_licenses-full: _modules
     @go run ./internal/tools/liccheck -mode check -scope full \
         -manifest "$LICENSE_MANIFEST" -notices "$THIRD_PARTY_NOTICES"
 

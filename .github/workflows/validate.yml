@@ -69,16 +69,11 @@ jobs:
             }
           done
           echo "co-author rule applied to $range"
-      # The licence check inspects the module graph with GOPROXY=off, so a populated
-      # module cache is its precondition rather than something it may fetch. Both
-      # commands are needed and neither writes go.sum: `go mod download` extracts the
-      # module zips whose LICENSE bytes are audited, and `go list -m all` fetches the
-      # rest of the graph's go.mod files. (`go mod download all` would also work but
-      # records extra zip hashes in go.sum, dirtying the worktree.)
-      - name: hydrate the selected module graph
-        run: |
-          go mod download
-          go list -m all > /dev/null
+      # The licence tool and its tests read the module graph with GOPROXY=off. `_gate`
+      # prepares the module cache once, through its `_modules` dependency, before its
+      # first offline reader; the licence step below then reads that prepared cache.
+      # It runs with --no-deps so it does not prepare a second time in this job.
+      #
       # Fresh, because setup-go restores the build cache and a replayed test result is
       # evidence about an earlier run; verbose, so the log names every skipped test with
       # its reason. Both reach only the ordinary and race suites; see the justfile.
@@ -91,10 +86,10 @@ jobs:
       # so no event gets both and none gets neither.
       - name: just _licenses-fast
         if: github.event_name == 'pull_request'
-        run: just _licenses-fast
+        run: just --no-deps _licenses-fast
       - name: just _licenses-full
         if: github.event_name == 'push'
-        run: just _licenses-full
+        run: just --no-deps _licenses-full
 
   # govulncheck and actionlint reach no offline evidence reader, so this lane needs no
   # module-graph hydration step.
@@ -145,8 +140,10 @@ jobs:
   #
   # Secret-free by decision. It runs `go test` directly and installs no task runner for
   # the same reason: this lane is a platform-evidence inventory owned by the workflow,
-  # not a second cross-platform command surface. The whole module graph is hydrated
-  # first because the licence tool's tests list every module, not only the linked ones.
+  # not a second cross-platform command surface. The module cache is prepared first
+  # because the licence tool's tests read the whole module graph offline: the same two
+  # commands as the justfile's `_modules`, which supply the linked modules' source and
+  # every graph module's go.mod without extracting source nothing builds.
   #
   # Every `go test` here is fresh (`-count=1`) and verbose. setup-go restores the build
   # cache, and a test result replayed from it is evidence about an earlier run, not
@@ -195,8 +192,12 @@ jobs:
       # while the suite's links fail for a reason a shell-level probe would miss.
       - name: preflight (symbolic link capability)
         run: go test -count=1 -v ./internal/infra/worktreemut/... -run TestSymlinkCapability
-      - name: go mod download (whole module graph)
-        run: go mod download all
+      # Two steps rather than one script: the default pwsh step reports only its last
+      # command's exit status, so a failed download would otherwise pass here.
+      - name: go mod download (module sources)
+        run: go mod download
+      - name: go list -m all (module graph metadata)
+        run: go list -m all > $null
       - name: go test (whole ordinary suite)
         run: go test -count=1 -v ./...
 
