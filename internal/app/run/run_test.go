@@ -943,6 +943,44 @@ func TestHitVerifiesPayloads(t *testing.T) {
 	}
 }
 
+// TestHitRejectsSameLengthPayload is the digest witness on the replay path: the stored
+// stdout keeps its recorded length, so only the hash comparison stands between the
+// replacement and a hit. TestHitVerifiesPayloads changes the length instead.
+func TestHitRejectsSameLengthPayload(t *testing.T) {
+	h := newHarness(t)
+	defer h.cleanup()
+	h.runner.stdout = "trusted-output\n"
+
+	res, err := h.svc.Run(context.Background(), h.request("echo", "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if healthy, err := h.svc.Run(context.Background(), h.request("echo", "x")); err != nil || healthy.Status != runcache.CacheHit || h.runner.calls != 1 {
+		t.Fatalf("healthy control = %s, %v after %d executions, want a hit after 1", healthy.Status, err, h.runner.calls)
+	}
+
+	payload := filepath.Join(h.rootAbs, ".awa", "runs", "entries",
+		res.RunID.String()[:2], res.RunID.String(), "stdout.log")
+	if err := os.Chmod(payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(payload, []byte("Trusted-output\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := h.svc.Run(context.Background(), h.request("echo", "x"))
+	var replay *apprun.ReplayPayloadError
+	if !errors.Is(err, runcache.ErrCorruptStore) || !errors.As(err, &replay) || replay.RunID != res.RunID {
+		t.Errorf("hit on a same-length replacement = %s, %v; want a replay payload corruption of %s", got.Status, err, res.RunID)
+	}
+	if h.runner.calls != 1 {
+		t.Errorf("corruption was turned into %d new executions", h.runner.calls-1)
+	}
+	if entries, _ := filepath.Glob(filepath.Join(h.rootAbs, ".awa", "runs", "entries", "*", "*")); len(entries) != 1 {
+		t.Errorf("stored runs = %d, want the single original", len(entries))
+	}
+}
+
 func TestCaptureDisabledHasNoOutput(t *testing.T) {
 	h := newHarness(t)
 	defer h.cleanup()

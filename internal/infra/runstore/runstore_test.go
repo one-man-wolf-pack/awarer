@@ -454,6 +454,9 @@ func TestIncompleteEntryIsNotAHit(t *testing.T) {
 	}
 }
 
+// TestCorruptPayloadDetected is the size witness: the replacement is one byte longer,
+// so it fails before any digest is computed. TestSameLengthPayloadFailsDigest is the
+// digest witness.
 func TestCorruptPayloadDetected(t *testing.T) {
 	r, layout, h := newStore(t)
 	entry := storeRun(t, r, h, "corrupt", "original", "", 1<<20)
@@ -469,6 +472,48 @@ func TestCorruptPayloadDetected(t *testing.T) {
 	}
 	if _, err := r.OpenStdout(entry.ID); !errors.Is(err, runcache.ErrCorruptStore) {
 		t.Errorf("OpenStdout on tampered payload err = %v, want ErrCorruptStore", err)
+	}
+}
+
+// TestSameLengthPayloadFailsDigest replaces each stored stream with different bytes of
+// exactly the recorded length. The size check passes and the payload is not truncated,
+// so only the digest comparison can reject it.
+func TestSameLengthPayloadFailsDigest(t *testing.T) {
+	for _, stream := range []struct {
+		file string
+		open func(*runstore.Repo, runcache.RunID) (io.ReadCloser, error)
+	}{
+		{"stdout.log", (*runstore.Repo).OpenStdout},
+		{"stderr.log", (*runstore.Repo).OpenStderr},
+	} {
+		t.Run(stream.file, func(t *testing.T) {
+			r, layout, h := newStore(t)
+			entry := storeRun(t, r, h, "same-length", "original", "original", 1<<20)
+			payload := filepath.Join(layout.RunsDir(), "entries", entry.ID.String()[:2], entry.ID.String(), stream.file)
+
+			rc, err := stream.open(r, entry.ID)
+			if err != nil {
+				t.Fatalf("healthy payload: %v", err)
+			}
+			got, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil || string(got) != "original" {
+				t.Fatalf("healthy payload = %q, %v", got, err)
+			}
+
+			if err := os.Chmod(payload, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(payload, []byte("0riginal"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if rc, err := stream.open(r, entry.ID); !errors.Is(err, runcache.ErrCorruptStore) {
+				if rc != nil {
+					_ = rc.Close()
+				}
+				t.Errorf("same-length replacement err = %v, want ErrCorruptStore", err)
+			}
+		})
 	}
 }
 
