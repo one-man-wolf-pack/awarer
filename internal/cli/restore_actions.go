@@ -58,25 +58,12 @@ func newRestoreActions(opts GlobalOptions, root, cwd string, cwdErr error, sel d
 func buildRestoreActions(windows bool, opts GlobalOptions, root, cwd string, cwdErr error, sel domrestore.Selection) restoreActions {
 	a := restoreActions{all: sel.All(), windows: windows}
 
-	var g strings.Builder
-	addGlobal := func(flag, value string) {
-		word, ok := a.word(value)
-		if !ok {
-			a.unfaithful = "an option value cannot be written as a copyable argument"
-			a.globalsUnfaithful = true
-		}
-		g.WriteString(" " + flag + " " + word)
+	_, globals, ok := commandWords{windows: windows}.overrides(opts)
+	a.globals = globals
+	if !ok {
+		a.unfaithful = "an option value cannot be written as a copyable argument"
+		a.globalsUnfaithful = true
 	}
-	if opts.has(capRoot) {
-		addGlobal("--root", opts.Root)
-	}
-	if opts.has(capConfig) {
-		addGlobal("--config", opts.Config)
-	}
-	if opts.has(capTrustMode) {
-		addGlobal("--trust-mode", trustModeToken(opts.TrustMode))
-	}
-	a.globals = g.String()
 
 	if a.all || a.globalsUnfaithful {
 		return a
@@ -138,13 +125,7 @@ func copyableText(s string) bool { return humanFieldText(s) == s }
 // it cannot be written exactly. Nothing the human-report boundary would escape is
 // ever placed in a command.
 func (a restoreActions) word(s string) (string, bool) {
-	if !copyableText(s) {
-		return "", false
-	}
-	if !a.windows {
-		return shellOperand(s), true
-	}
-	return s, windowsPlainArg(s)
+	return commandWords{windows: a.windows}.word(s)
 }
 
 // windowsPlainArg reports whether s reaches a program unchanged when typed unquoted in

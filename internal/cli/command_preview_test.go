@@ -190,7 +190,7 @@ func TestTimelineAndStatusBoundCommandPreview(t *testing.T) {
 	out.Reset()
 	renderStatusNearest(output.New(&out, &errb), reviewRunsDoc{Nearest: &nearMissDoc{
 		ShortID: "18e32e3d74d8", Command: longArgv(), Reason: string(runcache.ReasonInputTreeDiffers),
-	}}, "nearest:")
+	}}, "nearest:", statusFollowUps{})
 	got = out.String()
 	checkPreviewRows(t, "status", got, "nearest: 18e32e3d74d8 agent --prompt line one\\nline two\\n", "… not-reusable(input-tree-differs)\n")
 	if n := strings.Count(got, "\n"); n != 1 {
@@ -251,7 +251,7 @@ func TestRenderersEscapeUnclosedBidiControls(t *testing.T) {
 		out.Reset()
 		renderStatusNearest(output.New(&out, &errb), reviewRunsDoc{Nearest: &nearMissDoc{
 			ShortID: "18e32e3d74d8", Command: e.KeyInput.Command.Argv, Reason: string(runcache.ReasonInputTreeDiffers),
-		}}, "nearest:")
+		}}, "nearest:", statusFollowUps{})
 		checkPreviewRows(t, tc.name+" status", out.String(), "nearest: 18e32e3d74d8 "+cmd+" not-reusable(input-tree-differs)\n")
 	}
 }

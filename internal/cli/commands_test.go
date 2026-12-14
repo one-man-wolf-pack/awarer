@@ -310,12 +310,13 @@ func TestStatusReviewJSONEmptyState(t *testing.T) {
 		t.Errorf("empty state should not be partial: partial=%v warnings=%+v", rv.Partial, rv.Warnings)
 	}
 	// With no checkpoint, the dashboard still suggests creating one — as a typed,
-	// machine-actionable entry (kind/reason/argv), not a human string.
+	// machine-actionable entry (kind/reason/argv), not a human string. It is the
+	// executable no-message form for the same --root, never an invented message.
 	var sawCreate bool
 	for _, n := range rv.Next {
 		if n.Kind == "create-checkpoint" {
 			sawCreate = true
-			if n.Reason != "no-checkpoint" || len(n.Argv) == 0 || n.Argv[0] != "awa" {
+			if n.Reason != "no-checkpoint" || !slices.Equal(n.Argv, []string{"awa", "checkpoint", "--root", root}) {
 				t.Errorf("create-checkpoint suggestion malformed: %+v", n)
 			}
 		}
@@ -338,8 +339,11 @@ func TestStatusReviewSuggestsRecentCheckpointInspection(t *testing.T) {
 	if code != int(ExitSuccess) {
 		t.Fatalf("status exit = %d, stderr = %q", code, stderr)
 	}
-	if !strings.Contains(stdout, "awa log -n 5") {
-		t.Errorf("status must suggest 'awa log -n 5' when a checkpoint exists:\n%s", stdout)
+	// The suggestion carries the --root this invocation supplied, so it opens the
+	// same project when copied from the same directory.
+	rootWord, _ := hostCommandWords().word(root)
+	if !strings.Contains(stdout, "awa log --root "+rootWord+" -n 5") {
+		t.Errorf("status must suggest 'awa log --root <root> -n 5' when a checkpoint exists:\n%s", stdout)
 	}
 	// The checkpoint line carries a parenthesized time/age after "checkpoint:".
 	cpLine := ""
@@ -383,7 +387,7 @@ func TestStatusReviewSuggestsRecentCheckpointInspection(t *testing.T) {
 	for _, n := range rv.Next {
 		if n.Kind == "log-recent-checkpoints" {
 			saw = true
-			wantArgv := []string{"awa", "log", "-n", "5"}
+			wantArgv := []string{"awa", "log", "--root", root, "-n", "5"}
 			if n.Reason != "baseline-discovery" || !slices.Equal(n.Argv, wantArgv) {
 				t.Errorf("log-recent-checkpoints suggestion malformed: %+v", n)
 			}

@@ -175,3 +175,33 @@ func routePositional(cmd, tok, name string, hasValue bool, setRange func(string)
 		return true, nil
 	}
 }
+
+// parseComparisonRange parses the range operand of changes or diff. When the range
+// grammar rejects a token that is shaped like a path — "../../a.txt" contains ".." and
+// so is read as a range — the usage error keeps its range diagnosis and adds the
+// spelling that names the path instead: the same token after "--", which the parser
+// resolves from the same directory. Whether such a file exists is never consulted, and a
+// path-free malformed range gets no hint.
+func parseComparisonRange(cmd, tok string, opts GlobalOptions) (state.Range, error) {
+	rng, err := state.ParseRange(tok)
+	if err == nil {
+		return rng, nil
+	}
+	if !strings.ContainsRune(tok, '/') && !strings.ContainsRune(tok, filepath.Separator) {
+		return state.Range{}, usageErrorf("%v", err)
+	}
+	return state.Range{}, usageErrorf("%v\n%s", err, rangePathHint(hostCommandWords(), cmd, tok, opts))
+}
+
+// rangePathHint renders the "put the path after --" correction, carrying the project
+// and observation overrides the invocation supplied so the copied command opens the
+// same project. When the path or an override cannot be written as a copyable argument
+// it gives the instruction without a command.
+func rangePathHint(words commandWords, cmd, tok string, opts GlobalOptions) string {
+	_, globals, ok := words.overrides(opts)
+	path, pok := words.word(tok)
+	if !ok || !pok {
+		return `to compare a path instead, pass it after "--" (awa ` + cmd + ` [range] -- <path>)`
+	}
+	return `to compare a path instead, pass it after "--": awa ` + cmd + globals + " -- " + path
+}

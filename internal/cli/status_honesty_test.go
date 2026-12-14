@@ -341,7 +341,7 @@ func TestStatusRunCountsAreNullOnlyForAnIncompleteWindow(t *testing.T) {
 	if err != nil || !strings.Contains(string(b), `"known_near":2`) || !strings.Contains(string(b), `"near":null`) || !strings.Contains(string(b), `"short_id":"abc"`) {
 		t.Errorf("an assessed nearest under an incomplete window = %s, %v", b, err)
 	}
-	next := computeStatusNext(statusResultWithRuns(), false, reviewRunsDoc{Unassessed: 1})
+	next := computeStatusNext(statusResultWithRuns(), false, reviewRunsDoc{Unassessed: 1}, statusFollowUps{})
 	for _, n := range next {
 		if n.Reason == "no-reusable-runs" {
 			t.Error("an incomplete window suggests recording a check as if none were reusable")

@@ -5,7 +5,7 @@ awa returns stable process exit codes so scripts and agents can branch on them:
 ```text
 0    success
 1    generic awa command failure
-2    usage error (unknown command, unknown flag, bad flag value)
+2    usage error (unknown or empty command, unknown flag, bad flag value)
 3    a requested thing does not exist: the project root, a config file, or
      something the invocation named — an unmatched id prefix, an out-of-range
      @-N, an unknown run or restore id, or an observation awa does not have

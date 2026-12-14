@@ -20,6 +20,11 @@ awa changes <checkpoint-id>..now
 `<checkpoint-id>` is the immutable id `awa checkpoint` printed; any unambiguous
 leading portion of it works too.
 
+A path operand is resolved from the current directory. One that contains `..`
+reads as a range, and one that starts with `-` reads as a flag, so pass such a path
+after `--`: `awa changes -- ../a.txt`. A range-shaped path rejected as a range
+prints that spelling.
+
 An empty changes/diff delta means only "no changes between the two selected
 observations" — never that the whole worktree is reviewed. Use the delta to
 verify a focused fix, then inspect the full current uncommitted worktree before

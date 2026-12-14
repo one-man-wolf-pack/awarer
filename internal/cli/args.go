@@ -190,6 +190,14 @@ func parse(argv []string) (invocation, error) {
 			break
 		}
 
+		if tok == "" && inv.command == "" {
+			// An empty argument where the command belongs is almost always an unset
+			// shell variable ("awa \"$SUB\" --json"). The empty command name is also the
+			// parser's "no command given" state, so accepting it would silently select
+			// the default status — or whatever command follows. Command operands, option
+			// values and wrapped argv after "--" keep their empty arguments.
+			return invocation{}, usageErrorf("empty command argument: an empty string cannot name a command (is a shell variable unset?)\nrun 'awa --help' to see available commands")
+		}
 		if !strings.HasPrefix(tok, "-") || tok == "-" {
 			// First bare token is the command; the rest are its arguments, each also
 			// recorded in the typed tail so the run wrapper can locate a global stolen from

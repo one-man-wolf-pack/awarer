@@ -14,9 +14,7 @@ reusable:    none — 1 non-reusable candidate(s), inspect with: awa run ls --ne
   nearest:   18c5f22f2059 go test ./... not-reusable(input-tree-differs)
 next:
   awa changes --stat     # what changed since the checkpoint
-  awa diff src/          # focus the review on a path
   awa run ls --near      # why recent runs are not reusable
-  awa run explain -- <command>
-  awa log -n 5          # inspect recent checkpoints if this baseline is surprising
+  awa log -n 5           # inspect recent checkpoints if this baseline is surprising
   awa gc --dry-run --json # store footprint and what cleanup would remove
 note: awa shows only the delta between the selected observations, not a full git/worktree review; review the full git diff before acceptance

@@ -27,9 +27,9 @@ func runDiff(w *output.Writer, inv invocation) error {
 		return jsonHumanModeError("--stat", "includes the summary")
 	}
 
-	rng, err := state.ParseRange(da.rangeTok)
+	rng, err := parseComparisonRange("diff", da.rangeTok, inv.options)
 	if err != nil {
-		return usageErrorf("%v", err)
+		return err
 	}
 
 	proj, layout, cfg, err := loadProjectConfig(inv.options)

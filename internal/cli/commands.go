@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"awarer/internal/app/changes"
@@ -48,6 +49,12 @@ func resolveProject(opts GlobalOptions) (projfs.Project, error) {
 		}
 		if errors.Is(err, projfs.ErrRootNotFound) {
 			return projfs.Project{}, notFoundErrorf("not an awa project: %s does not contain a %s directory\nrun 'awa init' to create one", abs, paths.Dir)
+		}
+		if errors.Is(err, syscall.ENOTDIR) {
+			// The marker lookup failed because a component of --root is not a
+			// directory: the operator named a file. Say which option and path, and
+			// what it must name, instead of the inner lstat of <root>/.awa.
+			return projfs.Project{}, genericErrorf("--root %s is not a directory: pass the project root directory (the one containing %s)", abs, paths.Dir)
 		}
 		return projfs.Project{}, genericErrorf("opening project at %s: %v", abs, err)
 	}
@@ -236,7 +243,7 @@ func runStatus(w *output.Writer, inv invocation) error {
 	// failing status — status is the command a user runs to diagnose trouble, so it
 	// must degrade honestly to a partial picture, never a lie. It is computed once and
 	// consumed by both the JSON payload and the human dashboard so the two agree.
-	review := computeStatusReview(inv.invCtx(), w, proj, layout, cfg, res)
+	review := computeStatusReview(inv.invCtx(), w, proj, layout, cfg, res, newStatusFollowUps(inv.options))
 
 	// JSON carries the durable facts and the review dashboard as one document, so an
 	// agent sees the same facts a human does (baseline, dirty summary, cacheability,
@@ -373,13 +380,16 @@ type reviewDoc struct {
 	// machine projection) and the renderer never re-parses its own serialized token.
 	freshness gitfresh.Freshness
 	head      gitfresh.GitHead
+	// follow renders the dashboard's inline command hints with the same overrides as
+	// the typed next actions, so a copied hint opens the same project.
+	follow statusFollowUps
 }
 
 // reviewNextDoc is one suggested follow-up command. Kind and Reason are stable
 // machine tokens so an agent acts on the suggestion without parsing text; Argv is
-// the tokenized invocation (with <...> placeholders where the user must supply a
-// value); Display is the human line the dashboard prints (it may carry a trailing
-// "# hint").
+// the complete tokenized invocation, executable as is from the invocation directory
+// (never a placeholder); Display is the human line the dashboard prints (it may carry
+// a trailing "# hint").
 type reviewNextDoc struct {
 	Kind    string   `json:"kind"`
 	Reason  string   `json:"reason"`
@@ -463,10 +473,11 @@ type reviewRunsDoc struct {
 	// instead of reading it back out of the JSON shape. Both come from one candidate, so
 	// the dashboard line and the machine object cannot disagree.
 	nearestEffect *apprun.EffectDiagnosis
-	// nearestHistory is the human follow-up for a deliberately recorded nearest run
-	// (see recordedHistoryFollowUp), empty otherwise. It is human-only: the typed
-	// next actions and the JSON nearest object do not carry it.
-	nearestHistory string
+	// nearestHistoryID names a deliberately recorded nearest run (see
+	// deliberateRecording), empty otherwise; the dashboard renders its human-only
+	// history follow-up. The typed next actions and the JSON nearest object do not
+	// carry it.
+	nearestHistoryID string
 	// unavailable marks a section whose listing failed: its zero counts are not a
 	// verdict, so the dashboard points at the warning instead of claiming none.
 	unavailable bool
@@ -520,7 +531,7 @@ func (d *reviewDiag) warn(section, code, message string) {
 // git, and run services. Every sub-step is best-effort: a failure becomes a warning
 // (structured in the payload, mirrored to stderr) and an empty/absent section,
 // never a failed status. The returned doc drives both the human dashboard and JSON.
-func computeStatusReview(ctx context.Context, w *output.Writer, proj projfs.Project, layout paths.Layout, cfg domainconfig.Config, res status.Result) reviewDoc {
+func computeStatusReview(ctx context.Context, w *output.Writer, proj projfs.Project, layout paths.Layout, cfg domainconfig.Config, res status.Result, follow statusFollowUps) reviewDoc {
 	diag := &reviewDiag{w: w, patterns: warnPatterns(w)}
 	// A degraded checkpoint store is evidence the review must not bury: surface it as a
 	// structured warning (which also flips Partial), so an agent reading the dashboard
@@ -556,7 +567,7 @@ func computeStatusReview(ctx context.Context, w *output.Writer, proj projfs.Proj
 	checkpoint, dirty, baseline := computeStatusChanges(diag, ctx, layout, cfg, proj, res)
 	git := computeStatusGit(diag, ctx, layout.Root())
 	runs, runsPerf := computeStatusRuns(diag, ctx, layout, cfg, proj, res)
-	next := computeStatusNext(res, dirty.Dirty, runs)
+	next := computeStatusNext(res, dirty.Dirty, runs, follow)
 	// Baseline freshness against the live git HEAD, best-effort: a git failure degrades
 	// to no freshness note (never a failed status). Only classified when there is a
 	// checkpoint baseline to relate.
@@ -584,6 +595,7 @@ func computeStatusReview(ctx context.Context, w *output.Writer, proj projfs.Proj
 		performance:    runsPerf,
 		freshness:      fresh,
 		head:           head,
+		follow:         follow,
 	}
 }
 
@@ -688,96 +700,69 @@ func computeStatusRuns(diag *reviewDiag, ctx context.Context, layout paths.Layou
 		return reviewRunsDoc{Unassessed: unassessed}, ls.Performance
 	}
 	nearest := nearMissView(ls.NearMisses[0])
-	history, _ := recordedHistoryFollowUp(ls.NearMisses[0])
+	historyID := ""
+	if deliberateRecording(ls.NearMisses[0].Entry.Reuse) {
+		historyID = ls.NearMisses[0].Entry.ID.String()
+	}
 	return reviewRunsDoc{
-		Near:           len(ls.NearMisses),
-		Unassessed:     unassessed,
-		Nearest:        &nearest,
-		nearestEffect:  ls.NearMisses[0].Effect,
-		nearestHistory: history,
+		Near:             len(ls.NearMisses),
+		Unassessed:       unassessed,
+		Nearest:          &nearest,
+		nearestEffect:    ls.NearMisses[0].Effect,
+		nearestHistoryID: historyID,
 	}, ls.Performance
 }
 
 // computeStatusNext builds the next commands most useful given the current state:
-// focus a review when the tree is dirty, inspect why recent runs are not reusable when
-// only non-reusable candidates exist, or checkpoint when nothing has been recorded yet.
-// Each suggestion carries a machine token (kind/reason) and a tokenized argv alongside
-// the human display line, so an agent acts on it without parsing text and the human
-// sees the same commands.
-func computeStatusNext(res status.Result, dirty bool, runs reviewRunsDoc) []reviewNextDoc {
-	reusable, near := runs.Reusable, runs.Near
+// review what changed when the tree is dirty, inspect why recent runs are not reusable
+// when only non-reusable candidates exist, or checkpoint when nothing has been recorded
+// yet. Each suggestion carries a machine token (kind/reason) and a tokenized argv
+// alongside the human display line, so an agent acts on it without parsing text and the
+// human sees the same commands.
+//
+// Every suggestion is executable exactly as written from the invocation directory: it
+// uses only operands status knows and carries the --root the invocation supplied. An
+// action that would need a value status does not have — a path to focus on, a
+// checkpoint message, the command to run or explain — is not offered at all rather
+// than shown with a placeholder; the bare "awa checkpoint" form needs no message.
+func computeStatusNext(res status.Result, dirty bool, runs reviewRunsDoc, f statusFollowUps) []reviewNextDoc {
+	near := runs.Near
 	// A non-nil slice so the JSON field is a stable empty array rather than null.
 	next := []reviewNextDoc{}
-	if !res.Checkpoints.Populated {
-		next = append(next, reviewNextDoc{
-			Kind: "create-checkpoint", Reason: "no-checkpoint",
-			Argv:    []string{"awa", "checkpoint", "-m", "<specific-checkpoint-message>"},
-			Display: "awa checkpoint -m \"<specific-checkpoint-message>\"  # replace the placeholder",
-		})
+	add := func(n reviewNextDoc, ok bool) {
+		if ok {
+			next = append(next, n)
+		}
+	}
+	// Only a store read as empty establishes "no checkpoint yet". An unpopulated store
+	// that is corrupt, incompatible, unreadable or missing is degraded instead: its
+	// records may exist, so it gets the doctor diagnosis below, not a first checkpoint.
+	if res.Checkpoints.Empty() {
+		add(f.action("create-checkpoint", "no-checkpoint", "record a first checkpoint", []string{"checkpoint"}))
 	}
 	if dirty {
-		next = append(next,
-			reviewNextDoc{
-				Kind: "changes-stat", Reason: "dirty",
-				Argv:    []string{"awa", "changes", "--stat"},
-				Display: "awa changes --stat     # what changed since the checkpoint",
-			},
-			reviewNextDoc{
-				Kind: "diff-path", Reason: "dirty",
-				Argv:    []string{"awa", "diff", "src/"},
-				Display: "awa diff src/          # focus the review on a path",
-			},
-		)
+		add(f.action("changes-stat", "dirty", "what changed since the checkpoint", []string{"changes"}, fixed("--stat")...))
 	}
 	if near > 0 {
-		next = append(next,
-			reviewNextDoc{
-				Kind: "run-ls-near", Reason: "near-misses",
-				Argv:    []string{"awa", "run", "ls", "--near"},
-				Display: "awa run ls --near      # why recent runs are not reusable",
-			},
-			reviewNextDoc{
-				Kind: "run-explain", Reason: "near-misses",
-				Argv:    []string{"awa", "run", "explain", "--", "<command>"},
-				Display: "awa run explain -- <command>",
-			},
-		)
-	} else if reusable == 0 && runs.Unassessed == 0 && res.RunCache.Populated {
-		next = append(next, reviewNextDoc{
-			Kind: "run-record", Reason: "no-reusable-runs",
-			Argv:    []string{"awa", "run", "--", "<command>"},
-			Display: "awa run -- <command>   # record a check to reuse later",
-		})
+		add(f.action("run-ls-near", "near-misses", "why recent runs are not reusable", []string{"run", "ls"}, fixed("--near")...))
 	}
 	// When a checkpoint exists, the default latest..now baseline is shared
 	// project-local state that may have moved if another agent checkpointed. Offer a
 	// bounded look at the recent checkpoint timeline so a surprised reviewer can find
 	// the right explicit id — appended last so it is never the leading suggestion.
 	if res.Checkpoints.Populated {
-		next = append(next, reviewNextDoc{
-			Kind: "log-recent-checkpoints", Reason: "baseline-discovery",
-			Argv:    []string{"awa", "log", "-n", "5"},
-			Display: "awa log -n 5          # inspect recent checkpoints if this baseline is surprising",
-		})
+		add(f.action("log-recent-checkpoints", "baseline-discovery", "inspect recent checkpoints if this baseline is surprising", []string{"log"}, fixed("-n", "5")...))
 	}
 	// status deliberately omits the exact blob-store footprint (a whole-store walk); when
 	// there is a store worth measuring, point at the explicit diagnostic that reports it
 	// without inlining an unbounded scan into the dashboard.
 	if res.Checkpoints.Populated || res.RunCache.Populated {
-		next = append(next, reviewNextDoc{
-			Kind: "gc-dry-run", Reason: "store-footprint",
-			Argv:    []string{"awa", "gc", "--dry-run", "--json"},
-			Display: "awa gc --dry-run --json # store footprint and what cleanup would remove",
-		})
+		add(f.action("gc-dry-run", "store-footprint", "store footprint and what cleanup would remove", []string{"gc"}, fixed("--dry-run", "--json")...))
 	}
 	// Any degraded evidence (corrupt/incompatible/unreadable/permission) deserves the deeper,
 	// exhaustive diagnostic that status intentionally does not run.
 	if res.Degraded() {
-		next = append(next, reviewNextDoc{
-			Kind: "doctor", Reason: "degraded-evidence",
-			Argv:    []string{"awa", "doctor", "--json"},
-			Display: "awa doctor --json       # inspect and classify the degraded store",
-		})
+		add(f.action("doctor", "degraded-evidence", "inspect and classify the degraded store", []string{"doctor"}, fixed("--json")...))
 	}
 	return next
 }
@@ -786,7 +771,7 @@ func computeStatusNext(res status.Result, dirty bool, runs reviewRunsDoc) []revi
 
 // label names the rows the candidate is nearest among, so a candidate from an
 // incomplete window never reads as nearest across the unassessed rows.
-func renderStatusNearest(w *output.Writer, runs reviewRunsDoc, label string) {
+func renderStatusNearest(w *output.Writer, runs reviewRunsDoc, label string, follow statusFollowUps) {
 	n := runs.Nearest
 	if n == nil {
 		return
@@ -794,7 +779,7 @@ func renderStatusNearest(w *output.Writer, runs reviewRunsDoc, label string) {
 	// A deliberately recorded candidate names that fact about this one row — never the
 	// whole group — so chosen history does not read as a stale check needing repair.
 	deliberate := ""
-	if runs.nearestHistory != "" {
+	if runs.nearestHistoryID != "" {
 		deliberate = " (deliberately recorded)"
 	}
 	w.Linef("  %s %s %s not-reusable(%s)%s", label, n.ShortID, commandPreview(n.Command), n.Reason, deliberate)
@@ -807,17 +792,36 @@ func renderStatusNearest(w *output.Writer, runs reviewRunsDoc, label string) {
 	if o := n.RecordEffectOmissions; o != nil {
 		w.Linef("  omitted:   %s", recordOmissionLine(o.Dirs))
 	}
-	if runs.nearestHistory != "" {
-		w.Linef("  history:   %s", runs.nearestHistory)
+	if runs.nearestHistoryID != "" {
+		if history := follow.inline([]string{"run", "show"}, value(runs.nearestHistoryID), cliWord{text: "--tail"}, cliWord{text: "50"}); history != "" {
+			w.Linef("  history:   %s", history)
+		}
 	}
 }
 
 // renderStatusReview prints the review dashboard from the computed facts, so the
 // human dashboard and the JSON payload are two renderings of one source of truth.
 func renderStatusReview(w *output.Writer, res status.Result, r reviewDoc, td domainconfig.TimeDisplay) {
+	f := r.follow
+	// hint appends " — <command>" (or another lead-in) only when the command can be
+	// printed faithfully for this invocation.
+	hint := func(lead, cmd string) string {
+		if cmd == "" {
+			return ""
+		}
+		return lead + cmd
+	}
 	if !r.Checkpoint.Present {
-		if !res.Checkpoints.Populated {
-			w.Line("checkpoint:  none yet — create one with: awa checkpoint -m \"<specific-checkpoint-message>\"")
+		switch {
+		case res.Checkpoints.Empty():
+			if create := f.inline([]string{"checkpoint"}); create != "" {
+				w.Line("checkpoint:  none yet — create one with: " + create)
+			} else {
+				w.Line("checkpoint:  none yet")
+			}
+		case res.Checkpoints.Degraded() && !res.Checkpoints.Populated:
+			// No readable baseline, but not an empty store: never "none yet".
+			w.Line("checkpoint:  unavailable — the checkpoint store is degraded (see the warning above)")
 		}
 	} else {
 		// The same baseline label the changes/diff header prints, so "which checkpoint
@@ -829,8 +833,9 @@ func renderStatusReview(w *output.Writer, res status.Result, r reviewDoc, td dom
 			w.Line("  dirty:     clean since checkpoint")
 		} else {
 			s := r.Dirty.Summary
-			w.Linef("  dirty:     %d changed (%dA %dM %dD %dR %dT %dS) — awa changes --stat",
-				s.Total(), s.Added, s.Modified, s.Deleted, s.Renamed, s.TypeChanged, s.Skipped)
+			w.Linef("  dirty:     %d changed (%dA %dM %dD %dR %dT %dS)%s",
+				s.Total(), s.Added, s.Modified, s.Deleted, s.Renamed, s.TypeChanged, s.Skipped,
+				hint(" — ", f.inline([]string{"changes"}, fixed("--stat")...)))
 		}
 	}
 
@@ -860,17 +865,17 @@ func renderStatusReview(w *output.Writer, res status.Result, r reviewDoc, td dom
 		case r.Runs.unavailable:
 			w.Line("reusable:    unknown — the run listing failed (see the warning above)")
 		case r.Runs.Unassessed > 0:
-			w.Linef("reusable:    unknown — %d run(s) need identity facts only awa run acquires; %d replayable now among the rest — awa run ls",
-				r.Runs.Unassessed, r.Runs.Reusable)
+			w.Linef("reusable:    unknown — %d run(s) need identity facts only awa run acquires; %d replayable now among the rest%s",
+				r.Runs.Unassessed, r.Runs.Reusable, hint(" — ", f.inline([]string{"run", "ls"})))
 			if r.Runs.Near > 0 {
-				w.Linef("  assessed:  %d non-reusable candidate(s), inspect with: awa run ls --near", r.Runs.Near)
-				renderStatusNearest(w, r.Runs, "nearest assessed:")
+				w.Linef("  assessed:  %d non-reusable candidate(s)%s", r.Runs.Near, hint(", inspect with: ", f.inline([]string{"run", "ls"}, fixed("--near")...)))
+				renderStatusNearest(w, r.Runs, "nearest assessed:", f)
 			}
 		case r.Runs.Reusable > 0:
-			w.Linef("reusable:    %d run(s) replayable now — awa run ls", r.Runs.Reusable)
+			w.Linef("reusable:    %d run(s) replayable now%s", r.Runs.Reusable, hint(" — ", f.inline([]string{"run", "ls"})))
 		case r.Runs.Near > 0:
-			w.Linef("reusable:    none — %d non-reusable candidate(s), inspect with: awa run ls --near", r.Runs.Near)
-			renderStatusNearest(w, r.Runs, "nearest:  ")
+			w.Linef("reusable:    none — %d non-reusable candidate(s)%s", r.Runs.Near, hint(", inspect with: ", f.inline([]string{"run", "ls"}, fixed("--near")...)))
+			renderStatusNearest(w, r.Runs, "nearest:  ", f)
 		default:
 			w.Line("reusable:    none for the current state")
 		}

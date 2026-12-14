@@ -51,7 +51,8 @@ next:
 
 - `checkpoint:` is the baseline everything else is measured against — the same
   label `awa changes` and `awa diff` print in their header. With no checkpoint
-  yet, it says so and suggests creating one.
+  yet, it says so and suggests creating one; when the store holds only unreadable
+  checkpoints it says the baseline is unavailable and points at `awa doctor`.
 - `dirty:` is either `clean since checkpoint` or a count with the per-kind
   breakdown: added, modified, deleted, renamed, type-changed, skipped.
 - `git:` is `branch <name> @ <short-commit>` with the worktree state, or
@@ -76,7 +77,10 @@ next:
   still carries the rootless diagnosis with its sample fact and typed actions.
   Effect state has no changed-path sample, and the full exclude / effect-root /
   `awa run --record` decision stays with the `awa run` footer.
-- `next:` lists concrete follow-up commands chosen from the current state. In
+- `next:` lists concrete follow-up commands chosen from the current state, each
+  executable as printed from the directory status ran in (an explicit `--root` is
+  carried along). A suggestion that would need a value status does not know is not
+  shown. On Windows a line is the bare command, without the `# hint`. In
   `--json` each entry also carries a `kind`, a `reason`, and a tokenized `argv`,
   so an agent can act on it without parsing the display text.
 

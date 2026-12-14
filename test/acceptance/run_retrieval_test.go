@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -192,10 +193,15 @@ func statusRoutesDeliberateNearest(t *testing.T, h, flag, reason string) {
 	if code != 0 {
 		t.Fatalf("status: exit %d\n%s", code, stderr)
 	}
+	// A Windows copyable line carries no "#" comment, which cmd would pass to awa.
+	nearDisplay := "awa run ls --near      # why recent runs are not reusable"
+	if runtime.GOOS == "windows" {
+		nearDisplay = "awa run ls --near"
+	}
 	for _, want := range []string{
 		"reusable:    none — 1 non-reusable candidate(s), inspect with: awa run ls --near",
 		"not-reusable(" + reason + ") (deliberately recorded)\n  history:   awa run show " + id + " --tail 50\n",
-		"awa run ls --near      # why recent runs are not reusable",
+		nearDisplay,
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("status missing %q:\n%s", want, stdout)
@@ -240,7 +246,7 @@ func statusRoutesDeliberateNearest(t *testing.T, h, flag, reason string) {
 		if n.Reason != "near-misses" || !reflect.DeepEqual(n.Argv, []string{"awa", "run", "ls", "--near"}) {
 			t.Errorf("run-ls-near action changed: %+v", n)
 		}
-		if n.Display != "awa run ls --near      # why recent runs are not reusable" || !strings.Contains(stdout, "\n  "+n.Display+"\n") {
+		if n.Display != nearDisplay || !strings.Contains(stdout, "\n  "+n.Display+"\n") {
 			t.Errorf("JSON display %q is not the human next line:\n%s", n.Display, stdout)
 		}
 	}

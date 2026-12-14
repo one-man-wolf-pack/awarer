@@ -134,6 +134,11 @@ func (s Subsystem) Degraded() bool {
 	}
 }
 
+// Empty reports the authoritative verdict that the store was read and holds no
+// records. Populated false is weaker — a corrupt, incompatible, unreadable or missing
+// store is also unpopulated — so "nothing recorded yet" advice keys off this.
+func (s Subsystem) Empty() bool { return s.State == stateStoreEmpty }
+
 // CheckpointInfo summarizes the latest checkpoint for status.
 type CheckpointInfo struct {
 	ID        string `json:"id"`

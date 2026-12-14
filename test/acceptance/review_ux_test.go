@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -240,15 +241,21 @@ func TestAcceptanceReviewUX(t *testing.T) {
 	if rv.Runs.Near == 0 || rv.Runs.Nearest == nil || rv.Runs.Nearest.Reason != "input-tree-differs" {
 		t.Errorf("review runs = %+v, want a near miss with input-tree-differs nearest", rv.Runs)
 	}
-	// next is machine-actionable: a near-miss state suggests explaining a stale check,
-	// as a typed entry with a tokenized argv, not a human string to parse.
-	var sawExplain bool
+	// next is machine-actionable: a near-miss state suggests inspecting the near misses,
+	// as a typed entry with a tokenized argv, not a human string to parse. Every entry is
+	// executable as written — no placeholder command, path or message.
+	var sawNear bool
 	for _, n := range rv.Next {
-		if n.Kind == "run-explain" && len(n.Argv) > 0 && n.Argv[0] == "awa" {
-			sawExplain = true
+		if n.Kind == "run-ls-near" && slices.Equal(n.Argv, []string{"awa", "run", "ls", "--near"}) {
+			sawNear = true
+		}
+		for _, a := range n.Argv {
+			if strings.ContainsAny(a, "<>") || a == "src/" {
+				t.Errorf("review next %+v carries a placeholder", n)
+			}
 		}
 	}
-	if !sawExplain {
-		t.Errorf("review next = %+v, want a run-explain suggestion with argv", rv.Next)
+	if !sawNear {
+		t.Errorf("review next = %+v, want a run-ls-near suggestion with argv", rv.Next)
 	}
 }

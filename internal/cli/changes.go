@@ -40,9 +40,9 @@ func runChanges(w *output.Writer, inv invocation) error {
 		return jsonHumanModeError("--name-only", "lists changes with paths")
 	}
 
-	rng, err := state.ParseRange(rangeTok)
+	rng, err := parseComparisonRange("changes", rangeTok, inv.options)
 	if err != nil {
-		return usageErrorf("%v", err)
+		return err
 	}
 
 	proj, layout, cfg, err := loadProjectConfig(inv.options)
