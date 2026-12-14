@@ -1,0 +1,2 @@
+{"entry":{"path":".awaignore","kind":"file","content_hash":"blake3:6bdd898b7c9a8f35e1023d9e2030a3725577f9dc1e70bb9b946d242fafe839ce","content_storage":"hash-only","size":11,"mode":33188,"mtime_ns":1797253635628172615,"ctime_ns":1797253635628172615,"dev":16777232,"ino":383765284,"nlink":1}}
+{"entry":{"path":"input.txt","kind":"file","content_hash":"blake3:cf40a640a49e3bfd5e59c10ff3a7622f0918b4b07a1e07a35cbfc2459c2e7690","content_storage":"hash-only","size":16,"mode":33188,"mtime_ns":1797253635627726070,"ctime_ns":1797253635627726070,"dev":16777232,"ino":383765282,"nlink":1}}

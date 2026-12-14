@@ -8,3 +8,4 @@
 # Retained-evidence fixtures are content-addressed records of a published predecessor:
 # their bytes are their identity, so no conversion applies to them at all.
 test/acceptance/testdata/predecessor-v1/** -text
+test/acceptance/testdata/predecessor-v2/** -text

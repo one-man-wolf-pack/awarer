@@ -1,0 +1,205 @@
+{
+  "schema_version": 2,
+  "id": "18f120a8e2e55b18fd32b88503e46e2c",
+  "key": "blake3:a027259be3c73e486a57d41288d5de67b87a050d294914d146126e38770a5e1e",
+  "started_at": "2026-12-14T13:07:16.030815Z",
+  "finished_at": "2026-12-14T13:07:16.034972Z",
+  "duration_ms": 4,
+  "exit": {
+    "kind": "normal",
+    "code": 0
+  },
+  "cache_decision": {
+    "cacheable": true
+  },
+  "skipped": {
+    "count": 0,
+    "allowed": false
+  },
+  "key_input": {
+    "cache_schema_version": 1,
+    "awa_version": "v0.4.1",
+    "invocation_mode": "argv",
+    "command": {
+      "argv": [
+        "sh",
+        "-c",
+        "printf \"fixture stdout\\n\"; printf \"fixture stderr\\n\" \u003e\u00262"
+      ],
+      "raw_executable": "sh",
+      "resolved_path": "/bin/sh",
+      "resolved_stat": "size=166576 mode=755 mtime=1793942531000000000"
+    },
+    "cwd": ".",
+    "input_tree_hash": "blake3:fa1dfef815c5d9f8179eaf006ebfcc894721dabd1beee45e22a19a785ae13ff0",
+    "effect": {
+      "status": "observed",
+      "signature": "blake3:949ed44061c3ca8384c691d84c05146b33c06f4de9589d485a423bc862b940c7",
+      "root_count": 16
+    },
+    "include_scope": [
+      "."
+    ],
+    "exclude_scope": [
+      ".git",
+      ".awa",
+      "node_modules",
+      ".next",
+      ".nuxt",
+      ".turbo",
+      ".cache",
+      "__pycache__",
+      ".pytest_cache",
+      ".mypy_cache",
+      ".ruff_cache",
+      ".venv",
+      "venv",
+      "target"
+    ],
+    "use_gitignore": false,
+    "use_awaignore": true,
+    "trust_mode": "normal",
+    "run_config_hash": "blake3:4bedbfddf80d822bf63cc4036b6ef496b5908b7d30448e83df54eb0d6a05aee9",
+    "env": [
+      {
+        "name": "AWA_RUN",
+        "presence": "set",
+        "identity": "blake3:d63bd9a826af91c1fea371965a64e11ee20f13e46b5f52c59901136605b3a487"
+      },
+      {
+        "name": "CI",
+        "presence": "unset"
+      },
+      {
+        "name": "HOME",
+        "presence": "set",
+        "identity": "blake3:408c393fc6de69c832c079c4712b83905d294e6b43968b88671e9437012e44b9"
+      },
+      {
+        "name": "LANG",
+        "presence": "set",
+        "identity": "blake3:fc42a5a555aa7b01572f67aa5fca3e096055e62b818baf3ecd00e4f820cfe6b2"
+      },
+      {
+        "name": "LANGUAGE",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_ALL",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_COLLATE",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_CTYPE",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_MESSAGES",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_MONETARY",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_NUMERIC",
+        "presence": "unset"
+      },
+      {
+        "name": "LC_TIME",
+        "presence": "unset"
+      },
+      {
+        "name": "LOGNAME",
+        "presence": "unset"
+      },
+      {
+        "name": "NODE_ENV",
+        "presence": "unset"
+      },
+      {
+        "name": "PATH",
+        "presence": "set",
+        "identity": "blake3:65f0e138d9417813df20cb913980955390fa2df392d330c391ce75d38a8431ad"
+      },
+      {
+        "name": "SHELL",
+        "presence": "unset"
+      },
+      {
+        "name": "TEMP",
+        "presence": "unset"
+      },
+      {
+        "name": "TMP",
+        "presence": "unset"
+      },
+      {
+        "name": "TMPDIR",
+        "presence": "set",
+        "identity": "blake3:f13afe3133e44dda01ca80e3e3a5350ea30dd06a54ab638ffb4c77f4cf9c49e5"
+      },
+      {
+        "name": "USER",
+        "presence": "unset"
+      }
+    ],
+    "platform": {
+      "goos": "darwin",
+      "goarch": "arm64"
+    },
+    "stdin_mode": "null",
+    "tty_allowed": false,
+    "allow_skipped_inputs": false
+  },
+  "stdout": {
+    "original_bytes": 15,
+    "stored_bytes": 15,
+    "truncated": false,
+    "omitted_bytes": 0,
+    "truncation_policy": "none",
+    "hash": "blake3:203a3b31d778879919ff45b3ed5b640a79fc8a60ad8d4ec4bf71e01399629be8",
+    "file": "stdout.log"
+  },
+  "stderr": {
+    "original_bytes": 15,
+    "stored_bytes": 15,
+    "truncated": false,
+    "omitted_bytes": 0,
+    "truncation_policy": "none",
+    "hash": "blake3:12f0d67868241fa803625f99cec5cf2d4fad3777be970024b3a7aab681a91f57",
+    "file": "stderr.log"
+  },
+  "reuse": {
+    "kind": "reusable"
+  },
+  "mutation": "unchanged",
+  "effect_guard": "unchanged",
+  "observations": {
+    "before": {
+      "file": "before.manifest.jsonl",
+      "tree_hash": "blake3:fa1dfef815c5d9f8179eaf006ebfcc894721dabd1beee45e22a19a785ae13ff0",
+      "record_count": 2,
+      "scan_config_hash": "blake3:77ff7bad1e51470852d93296e8896ef8609f81e97e97948271ddbfb275ce790d",
+      "frontier": {
+        "file": "before.frontier.jsonl",
+        "record_count": 2,
+        "hash": "blake3:6d780edbb206e4804864fd0da339699b528350c4b56b1bfa16d1ed25f0afbca0"
+      }
+    },
+    "after": {
+      "file": "after.manifest.jsonl",
+      "tree_hash": "blake3:fa1dfef815c5d9f8179eaf006ebfcc894721dabd1beee45e22a19a785ae13ff0",
+      "record_count": 2,
+      "scan_config_hash": "blake3:77ff7bad1e51470852d93296e8896ef8609f81e97e97948271ddbfb275ce790d",
+      "frontier": {
+        "file": "after.frontier.jsonl",
+        "record_count": 2,
+        "hash": "blake3:6d780edbb206e4804864fd0da339699b528350c4b56b1bfa16d1ed25f0afbca0"
+      }
+    }
+  }
+}
