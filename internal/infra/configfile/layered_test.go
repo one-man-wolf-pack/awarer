@@ -2,6 +2,7 @@ package configfile
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -364,5 +365,25 @@ func TestHashOnlyPatternsResolution(t *testing.T) {
 				t.Errorf("origin = %q, want %q", origins[key], c.origin)
 			}
 		})
+	}
+}
+
+// A malformed file names the line and column the decoder reported, after the layer and
+// path, without a source excerpt; an unknown key keeps its own message.
+func TestReadOverlayMalformedTOMLNamesLocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "awa.toml")
+	if err := os.WriteFile(path, []byte("[run]\nttl = \"7d\"\n[scope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ReadOverlay(config.LayerShared, path)
+	if err == nil {
+		t.Fatal("malformed TOML accepted")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, path) || !strings.Contains(msg, "parsing config: line 3, column ") || strings.Contains(msg, "\n") {
+		t.Errorf("error = %q, want layer/path then line 3 and a column", msg)
+	}
+	if _, err := DecodeOverlay([]byte("[run]\nbogus = 1\n")); err == nil || err.Error() != `parsing config: unknown key "bogus" in [run]` {
+		t.Errorf("unknown key = %v", err)
 	}
 }

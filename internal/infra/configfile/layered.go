@@ -145,7 +145,7 @@ func DecodeOverlay(data []byte) (Overlay, error) {
 	dec := toml.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&wc); err != nil {
-		return Overlay{}, fmt.Errorf("parsing config: %w", unknownKeyError(err))
+		return Overlay{}, fmt.Errorf("parsing config: %w", decodeLocation(unknownKeyError(err)))
 	}
 	return Overlay{wire: wc}, nil
 }
@@ -170,6 +170,25 @@ func unknownKeyError(err error) error {
 		return fmt.Errorf("unknown key %s", keys[0])
 	}
 	return fmt.Errorf("unknown keys %s", strings.Join(keys, ", "))
+}
+
+// decodeLocation prefixes a TOML syntax or type error with the line and column the
+// decoder's structured error reports, so a malformed file points at what to fix. It
+// adds no source excerpt and invents no position: an error without one passes
+// through unchanged, and the original error stays wrapped for classification.
+func decodeLocation(err error) error {
+	var de *toml.DecodeError
+	if !errors.As(err, &de) {
+		return err
+	}
+	row, col := de.Position()
+	if row <= 0 {
+		return err
+	}
+	if col <= 0 {
+		return fmt.Errorf("line %d: %w", row, err)
+	}
+	return fmt.Errorf("line %d, column %d: %w", row, col, err)
 }
 
 // describeKey renders one offending key path the way the user wrote it: the leaf key

@@ -8,6 +8,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -352,11 +353,17 @@ func ParseDuration(s string) (Duration, error) {
 		if strings.HasSuffix(raw, u.suffix) {
 			num := strings.TrimSpace(strings.TrimSuffix(raw, u.suffix))
 			n, err := strconv.ParseInt(num, 10, 64)
-			if err != nil {
-				return 0, fmt.Errorf("invalid duration %q: %w", s, err)
-			}
 			if n < 0 {
+				// Checked first: an out-of-range negative is still negative, not too large.
 				return 0, fmt.Errorf("invalid duration %q: must not be negative", s)
+			}
+			if errors.Is(err, strconv.ErrRange) {
+				return 0, fmt.Errorf("invalid duration %q: too large", s)
+			}
+			if err != nil {
+				// The strconv error would quote only the text left after removing the
+				// suffix ("bogu" for "bogus"); name the whole input and the shape instead.
+				return 0, fmt.Errorf("invalid duration %q: %s", s, durationShape)
 			}
 			if n > math.MaxInt64/int64(u.scale) {
 				return 0, fmt.Errorf("invalid duration %q: too large", s)
@@ -364,8 +371,11 @@ func ParseDuration(s string) (Duration, error) {
 			return Duration(time.Duration(n) * u.scale), nil
 		}
 	}
-	return 0, fmt.Errorf("invalid duration %q: want a number with a d/h/m/s suffix", s)
+	return 0, fmt.Errorf("invalid duration %q: %s", s, durationShape)
 }
+
+// durationShape is the accepted duration grammar, phrased for a rejection message.
+const durationShape = `want a whole number followed by one unit d, h, m or s, such as "7d" or "30s"`
 
 // String renders the duration using the coarsest unit that divides it evenly,
 // so a value parsed from "7d" renders back as "7d".

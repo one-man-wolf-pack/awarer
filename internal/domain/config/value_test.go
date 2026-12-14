@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -185,5 +186,29 @@ func TestEnumStringRoundTrip(t *testing.T) {
 		if err != nil || p.String() != s {
 			t.Errorf("large file policy round trip %q -> %q (%v)", s, p.String(), err)
 		}
+	}
+}
+
+// A rejected duration names the whole input and the accepted shape — never the
+// fragment strconv saw after a suffix was stripped ("bogu" for "bogus").
+func TestParseDurationRejectionNamesInputAndShape(t *testing.T) {
+	for _, in := range []string{"bogus", "bogusd", "5x", "7", "1.5h"} {
+		_, err := ParseDuration(in)
+		if err == nil {
+			t.Fatalf("ParseDuration(%q) accepted", in)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, `invalid duration "`+in+`"`) || !strings.Contains(msg, `such as "7d" or "30s"`) || strings.Contains(msg, "strconv") {
+			t.Errorf("ParseDuration(%q) = %q", in, msg)
+		}
+	}
+	if _, err := ParseDuration("99999999999999999999d"); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("overflow = %v, want too large", err)
+	}
+	if _, err := ParseDuration("-99999999999999999999d"); err == nil || !strings.Contains(err.Error(), "must not be negative") {
+		t.Errorf("negative overflow = %v, want must not be negative", err)
+	}
+	if d, err := ParseDuration("30s"); err != nil || d.Duration() != 30*time.Second {
+		t.Errorf("30s = %v, %v", d, err)
 	}
 }
