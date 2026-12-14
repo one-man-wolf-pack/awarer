@@ -53,10 +53,55 @@ func compareStreamLimited(left, right worktree.ManifestCursor, opts Options, lim
 		base.rq = &sideQualifier{ev: ev.Right}
 		base.interrupted = ev.interrupted
 	}
+	var cur ChangeCursor = base
 	if opts.DetectRenames {
-		return newRenameCursorLimited(base, limit)
+		var err error
+		if cur, err = newRenameCursorLimited(base, limit); err != nil {
+			return nil, err
+		}
 	}
-	return base, nil
+	if base.interrupted != nil {
+		cur = &interruptibleCursor{ChangeCursor: cur, interrupted: base.interrupted}
+	}
+	return cur, nil
+}
+
+// interruptibleCursor checks cancellation before serving each change and before
+// reporting a clean end. The merge checks it only around qualification and the
+// final verification, which the rename stage runs while it buffers; without this,
+// a buffered delta would be served to its end after a cancellation and read as a
+// complete comparison.
+type interruptibleCursor struct {
+	ChangeCursor
+	interrupted func() error
+	err         error
+}
+
+func (c *interruptibleCursor) Next() bool {
+	if c.err != nil {
+		return false
+	}
+	if c.err = c.interrupted(); c.err != nil {
+		return false
+	}
+	if c.ChangeCursor.Next() {
+		return true
+	}
+	if c.ChangeCursor.Err() == nil {
+		c.err = c.interrupted()
+	}
+	return false
+}
+
+func (c *interruptibleCursor) Err() error {
+	if c.err != nil {
+		return c.err
+	}
+	return c.ChangeCursor.Err()
+}
+
+func (c *interruptibleCursor) RenameDetection() RenameDetection {
+	return RenameDetectionOf(c.ChangeCursor)
 }
 
 // CompareToChangeSet drains a comparison into a materialized ChangeSet. It is the
@@ -85,6 +130,24 @@ func CollectChangeSet(cur ChangeCursor) (ChangeSet, error) {
 		return ChangeSet{}, err
 	}
 	return ChangeSet{Changes: changes, Summary: summarize(changes), RenameDetection: detection}, nil
+}
+
+// SummarizeChanges drains an open change cursor into its Summary and closes it. It
+// is the summary-only counterpart of CollectChangeSet: the same final changes fold
+// through the same Summary.Add, so its counts equal a collected ChangeSet's Summary,
+// but no change is retained. The cursor is drained to its end, so terminal integrity
+// and cancellation checks the comparison performs at the end of the stream run before
+// any count is returned; a cursor error returns zero counts, never a partial summary.
+func SummarizeChanges(cur ChangeCursor) (Summary, error) {
+	defer func() { _ = cur.Close() }()
+	var s Summary
+	for cur.Next() {
+		s.Add(cur.Change())
+	}
+	if err := cur.Err(); err != nil {
+		return Summary{}, err
+	}
+	return s, nil
 }
 
 // mergeCursor merges two canonical manifest cursors into a change stream. It only

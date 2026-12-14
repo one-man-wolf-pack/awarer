@@ -277,6 +277,12 @@ func renderFileDiff(w *output.Writer, fd appdiff.FileDiff) {
 		return
 	}
 	reason := humanFieldText(fd.Reason)
+	// A rename pairs identical content, so its recorded permission change is the only
+	// thing besides the paths that changed; name it as the changes listing does. A
+	// metadata-only modify already carries its mode change in the reason.
+	if c.Status == compare.Renamed && c.ModeChanged() {
+		reason += fmt.Sprintf(", mode %04o -> %04o", c.OldMode, c.NewMode)
+	}
 	if a := counterpartAnnotation(c); a != "" {
 		reason += ", " + a
 	}

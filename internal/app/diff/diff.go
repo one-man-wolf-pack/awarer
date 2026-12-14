@@ -3,7 +3,10 @@
 //
 // Content loading is an explicit step that reads only the sides a change's byte
 // eligibility requires: blob bytes for a checkpoint or recovery observation, the
-// scanner's verified opener for "now"; a run observation owns no bytes. A missing
+// scanner's verified opener for "now"; a run observation owns no bytes. Every
+// required byte is streamed through verification, but only the bytes the binary
+// and size decisions need are retained, so a large binary or oversize side never
+// materializes just to be reported as such. A missing
 // blob a diff needs is storage corruption and fails the whole diff loudly; a
 // current-workspace file that changed under the scan degrades that one file to
 // "unavailable" rather than emitting misleading bytes.
@@ -169,6 +172,9 @@ func (r StreamResult) Close() error {
 // corrupt-store error surfaced mid-stream), and Close releases the underlying
 // change cursor and is safe to call more than once.
 type FileDiffCursor struct {
+	// ctx is the Stream call's context: the cursor is that call's continuation, so
+	// content reads and the per-file and end-of-stream cancellation checks use it.
+	ctx          context.Context
 	svc          *Service
 	changes      compare.ChangeCursor
 	left, right  *state.ResolvedState
@@ -188,9 +194,16 @@ func (c *FileDiffCursor) Next() bool {
 	}
 	if !c.changes.Next() {
 		c.err = c.changes.Err()
+		if c.err == nil {
+			c.err = c.ctx.Err()
+		}
 		return false
 	}
-	fd, err := c.svc.fileDiff(c.left, c.right, c.changes.Change(), c.contextLines, c.algorithm)
+	fd, err := c.svc.fileDiff(c.ctx, c.left, c.right, c.changes.Change(), c.contextLines, c.algorithm)
+	if err == nil {
+		// A file rendered across a cancellation is not emitted as a successful result.
+		err = c.ctx.Err()
+	}
 	if err != nil {
 		c.err = err
 		return false
@@ -291,6 +304,7 @@ func (s *Service) Stream(ctx context.Context, req Request) (StreamResult, error)
 		Left:  left,
 		Right: right,
 		Files: &FileDiffCursor{
+			ctx:          ctx,
 			svc:          s,
 			changes:      cur,
 			left:         left,
@@ -305,7 +319,7 @@ func (s *Service) Stream(ctx context.Context, req Request) (StreamResult, error)
 // fileDiff renders one change. It returns an error only for storage corruption
 // (a missing/corrupt blob a content diff needs); every other "no diff" case is
 // expressed as an Availability, not an error.
-func (s *Service) fileDiff(left, right *state.ResolvedState, c compare.Change, contextLines int, algorithm config.DiffAlgorithm) (FileDiff, error) {
+func (s *Service) fileDiff(ctx context.Context, left, right *state.ResolvedState, c compare.Change, contextLines int, algorithm config.DiffAlgorithm) (FileDiff, error) {
 	fd := FileDiff{Change: c}
 
 	switch c.Status {
@@ -356,10 +370,15 @@ func (s *Service) fileDiff(left, right *state.ResolvedState, c compare.Change, c
 		return fd, nil
 	}
 
-	var oldBytes, newBytes []byte
+	// Each required side streams through its verified read in full — a fallback never
+	// skips integrity — while difftext.Input keeps only what the binary and size
+	// decisions need: the classification prefix always, the whole text only while it
+	// can still be diffed. The old side is read first, so its read outcome keeps
+	// precedence; once it settles the result as binary or too large, the new side is
+	// still read and verified but its text is not retained. An absent side stays empty.
+	oldIn := difftext.NewInput(true)
 	if c.Status != compare.Added {
-		b, err := left.Content(c.OldPath, c.OldContent)
-		if err != nil {
+		if err := left.ReadContent(ctx, c.OldPath, c.OldContent, oldIn); err != nil {
 			if errors.Is(err, state.ErrContentChanged) {
 				fd.Availability = Unavailable
 				fd.Reason = "old content changed during read"
@@ -367,11 +386,10 @@ func (s *Service) fileDiff(left, right *state.ResolvedState, c compare.Change, c
 			}
 			return FileDiff{}, err
 		}
-		oldBytes = b
 	}
+	newIn := difftext.NewInput(!oldIn.Binary() && !oldIn.Oversize())
 	if c.Status != compare.Deleted {
-		b, err := right.Content(c.NewPath, c.NewContent)
-		if err != nil {
+		if err := right.ReadContent(ctx, c.NewPath, c.NewContent, newIn); err != nil {
 			if errors.Is(err, state.ErrContentChanged) {
 				fd.Availability = Unavailable
 				fd.Reason = "new content changed during read"
@@ -379,13 +397,26 @@ func (s *Service) fileDiff(left, right *state.ResolvedState, c compare.Change, c
 			}
 			return FileDiff{}, err
 		}
-		newBytes = b
 	}
 
-	if difftext.IsBinary(oldBytes) || difftext.IsBinary(newBytes) {
+	// Binary classification wins over the size limit, as it always has: valid binary
+	// content on either side is reported as binary even when a side is also too large.
+	if oldIn.Binary() || newIn.Binary() {
 		fd.Availability = Binary
 		fd.Reason = "binary content changed"
 		return fd, nil
+	}
+	// Verified differing content past the per-side text limit is the engine's
+	// ErrTooLarge outcome, decided here without materializing it.
+	if oldIn.Oversize() || newIn.Oversize() {
+		fd.Availability = Unavailable
+		fd.Reason = "diff too large"
+		return fd, nil
+	}
+	oldBytes, oldOK := oldIn.Text()
+	newBytes, newOK := newIn.Text()
+	if !oldOK || !newOK {
+		return FileDiff{}, errors.New("diff: a text-eligible side was not retained")
 	}
 
 	hunks, err := renderHunks(algorithm, oldBytes, newBytes, contextLines)

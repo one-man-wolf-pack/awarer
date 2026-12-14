@@ -318,11 +318,20 @@ func (c *checkpointCounter) Counts(ctx context.Context, older, newer checkpoint.
 		_ = lc.Close()
 		return timeline.ChangeCounts{}, err
 	}
-	cs, err := compare.CompareToChangeSet(lc, rc, compare.Options{DetectRenames: c.detectRenames})
+	// Only the counts are needed, so the comparison is drained and reduced rather than
+	// collected; the same bounded rename stage still applies. Cancellation is checked
+	// after the drain so an interrupted comparison never publishes counts.
+	cur, err := compare.CompareStream(lc, rc, compare.Options{DetectRenames: c.detectRenames})
 	if err != nil {
 		return timeline.ChangeCounts{}, err
 	}
-	s := cs.Summary
+	s, err := compare.SummarizeChanges(cur)
+	if err != nil {
+		return timeline.ChangeCounts{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return timeline.ChangeCounts{}, err
+	}
 	return timeline.ChangeCounts{Added: s.Added, Modified: s.Modified, Deleted: s.Deleted, Renamed: s.Renamed}, nil
 }
 

@@ -40,6 +40,7 @@ func fixtureRoot(t testing.TB) string {
 }
 
 type fixture struct {
+	layout paths.Layout
 	repo   *checkpointjson.Repo
 	store  blob.Store
 	hasher hashing.Hasher
@@ -53,7 +54,7 @@ func newFixture(t *testing.T) fixture {
 	repo := checkpointjson.NewRepo(layout)
 	store := blobstore.New(layout, hasher)
 	res := state.NewResolver(state.Deps{Checkpoints: repo, Blobs: store, Hasher: hasher})
-	return fixture{repo: repo, store: store, hasher: hasher, res: res}
+	return fixture{layout: layout, repo: repo, store: store, hasher: hasher, res: res}
 }
 
 // hashOf returns the content hash of data under the fixture hasher.

@@ -56,9 +56,10 @@ func (r Result) Close() error {
 
 // Run is the materialized form of Stream: the same comparison, with each
 // added/deleted entry's missing side qualified and every proof stream verified,
-// collected into a ChangeSet for callers that need the whole report (status).
-// It performs no writes: a "now" side is an ephemeral scan that publishes no
-// checkpoint. Human output uses Stream instead, so it never collects the set.
+// collected into a ChangeSet for callers that need the whole report. It performs
+// no writes: a "now" side is an ephemeral scan that publishes no checkpoint. Human
+// output uses Stream and a count-only caller uses Summarize, so neither collects
+// the set.
 func (s *Service) Run(ctx context.Context, req Request) (Result, error) {
 	sr, err := s.Stream(ctx, req)
 	if err != nil {
@@ -70,6 +71,44 @@ func (s *Service) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Left: sr.Left, Right: sr.Right, ChangeSet: cs}, nil
+}
+
+// SummaryResult is the resolved range plus the counts of the change set between
+// them, with no change retained. The caller owns the resolved states and must Close.
+type SummaryResult struct {
+	Left    *state.ResolvedState
+	Right   *state.ResolvedState
+	Summary compare.Summary
+}
+
+// Close releases the resolved states' resources. It is safe to call more than once.
+func (r SummaryResult) Close() error {
+	err := r.Left.Close()
+	if e := r.Right.Close(); e != nil && err == nil {
+		err = e
+	}
+	return err
+}
+
+// Summarize is the count-only form of Stream: the same qualified comparison, drained
+// to its end — so every proof stream is verified and cancellation is checked before
+// a count is published — and reduced to its Summary without collecting the changes.
+// It agrees with Run's ChangeSet.Summary for the same request. On error the resolved
+// states are closed and no counts are returned.
+func (s *Service) Summarize(ctx context.Context, req Request) (SummaryResult, error) {
+	sr, err := s.Stream(ctx, req)
+	if err != nil {
+		return SummaryResult{}, err
+	}
+	sum, err := compare.SummarizeChanges(sr.Changes)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = sr.Close()
+		return SummaryResult{}, err
+	}
+	return SummaryResult{Left: sr.Left, Right: sr.Right, Summary: sum}, nil
 }
 
 // StreamResult is the resolved range plus a live change cursor. It is the

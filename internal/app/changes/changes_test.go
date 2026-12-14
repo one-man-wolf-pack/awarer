@@ -283,3 +283,57 @@ func TestStreamCancelledDuringComparisonFails(t *testing.T) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
+
+// countingCtx reports cancellation from its flip-th Err call on, so a test can land
+// a cancellation at each check a comparison performs, in order.
+type countingCtx struct {
+	context.Context
+	calls, flip int
+}
+
+func (c *countingCtx) Err() error {
+	c.calls++
+	if c.flip > 0 && c.calls >= c.flip {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestSummarizeCancelledAtAnyCheckPublishesNoCounts lands a cancellation at every
+// cancellation check a buffered (rename-pairing) Summarize performs, including the
+// checks after the last buffered change has been served: each one fails with the
+// cancellation and returns no counts, while the uncancelled run does publish them.
+func TestSummarizeCancelledAtAnyCheckPublishesNoCounts(t *testing.T) {
+	svc, repo, h := setup(t)
+	base := time.Unix(1_700_000_000, 0).UTC()
+	putCheckpoint(t, repo, h, 0x11, base, map[string]hashing.ContentHash{
+		"gone.go": hashOf(t, h, "gone"), "mod.go": hashOf(t, h, "one"), "old.go": hashOf(t, h, "moved"),
+	})
+	putCheckpoint(t, repo, h, 0x22, base.Add(time.Hour), map[string]hashing.ContentHash{
+		"mod.go": hashOf(t, h, "two"), "new.go": hashOf(t, h, "moved"), "fresh.go": hashOf(t, h, "fresh"),
+	})
+	rng, _ := state.ParseRange("@-2..@-1")
+	req := changes.Request{Range: rng, DetectRenames: true}
+
+	probe := &countingCtx{Context: context.Background()}
+	sr, err := svc.Summarize(probe, req)
+	if err != nil {
+		t.Fatalf("uncancelled Summarize: %v", err)
+	}
+	_ = sr.Close()
+	if sr.Summary != (compare.Summary{Added: 1, Modified: 1, Deleted: 1, Renamed: 1}) {
+		t.Fatalf("uncancelled summary = %+v", sr.Summary)
+	}
+	if probe.calls < 2 {
+		t.Fatalf("Summarize checked cancellation %d times", probe.calls)
+	}
+	for flip := 1; flip <= probe.calls; flip++ {
+		res, err := svc.Summarize(&countingCtx{Context: context.Background(), flip: flip}, req)
+		if err == nil {
+			_ = res.Close()
+		}
+		if !errors.Is(err, context.Canceled) || res.Summary != (compare.Summary{}) {
+			t.Fatalf("cancelled at check %d of %d: summary %+v, err %v", flip, probe.calls, res.Summary, err)
+		}
+	}
+}

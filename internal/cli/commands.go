@@ -621,7 +621,7 @@ func computeStatusChanges(diag *reviewDiag, ctx context.Context, layout paths.La
 		diag.warn("dirty", "range-resolve-failed", "cannot resolve the default range: "+err.Error())
 		return reviewCheckpointDoc{Present: false}, reviewDirtyDoc{Computed: false}, state.StateEndpoint{}
 	}
-	cr, err := changes.New(resolver).Run(ctx, changes.Request{
+	cr, err := changes.New(resolver).Summarize(ctx, changes.Request{
 		Range: rng,
 		Now:   state.NowContext{Project: proj, Config: cfg},
 	})
@@ -645,7 +645,7 @@ func computeStatusChanges(diag *reviewDiag, ctx context.Context, layout paths.La
 			checkpoint.createdAt = base.CreatedAt
 		}
 	}
-	s := cr.ChangeSet.Summary
+	s := cr.Summary
 	return checkpoint, reviewDirtyDoc{Computed: true, Dirty: s.Total() > 0, Summary: s}, base
 }
 

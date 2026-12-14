@@ -1,7 +1,6 @@
 package state
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -324,17 +323,24 @@ func (s *ResolvedState) Manifest(ctx context.Context) (worktree.ManifestCursor, 
 	return checkpoint.VerifiedManifest(*s.Header, s.hash, cur)
 }
 
-// Content loads the bytes of a regular entry's content for a diff, verifying
-// them against expected. For a checkpoint or a restore recovery observation it
-// reads the blob (a missing blob is storage corruption, tagged with that store's
-// own sentinel). For now it reads through the scanner's verified opener and
-// re-hashes: a mismatch means the file changed since the scan, surfaced as
-// ErrContentChanged rather than misleading bytes.
+// ReadContent streams the bytes of a regular entry's content into sink while
+// verifying every byte against expected. The verdict covers the whole content, not
+// what sink chose to keep: a sink may retain only a prefix, yet a defect anywhere in
+// the bytes still fails the read. A nil error therefore means sink saw exactly the
+// promised bytes. The sink sees bytes before verification completes, so a caller
+// must discard what it retained when an error is returned. The read stops at the
+// next read boundary once ctx is cancelled and returns ctx's error, never a
+// corruption or live-change verdict.
 //
-// It materializes one file, which is why it backs diff rendering and not restore:
-// restore streams a blob into staging instead, so a large file never has to fit in
-// memory to be recovered.
-func (s *ResolvedState) Content(path worktree.RelPath, expected hashing.ContentHash) ([]byte, error) {
+// For a checkpoint or a restore recovery observation it reads the blob: a missing
+// blob is storage corruption, tagged with that store's own sentinel, and a hash
+// mismatch is blob.ErrCorruptBlob. For now it reads through the scanner's verified
+// opener and re-hashes: an open/read failure or a mismatch means the file changed
+// since the scan, surfaced as ErrContentChanged rather than misleading bytes. A sink
+// write error aborts the read and is returned as is.
+//
+// Restore does not use it: restore streams a blob into staging instead.
+func (s *ResolvedState) ReadContent(ctx context.Context, path worktree.RelPath, expected hashing.ContentHash, sink io.Writer) error {
 	switch s.Kind {
 	case KindCheckpoint, KindRestoreObservation:
 		rc, err := s.blobs.Open(expected)
@@ -346,23 +352,26 @@ func (s *ResolvedState) Content(path worktree.RelPath, expected hashing.ContentH
 				if s.Kind == KindRestoreObservation {
 					missing = restore.ErrCorruptRecoveryStore
 				}
-				return nil, fmt.Errorf("%w: blob %s for %s is missing", missing, expected, path)
+				return fmt.Errorf("%w: blob %s for %s is missing", missing, expected, path)
 			}
-			return nil, err
+			return err
 		}
 		defer func() { _ = rc.Close() }()
-		data, err := io.ReadAll(rc)
+		got, err := s.hashThrough(ctx, rc, sink)
+		if se := (sinkError{}); errors.As(err, &se) {
+			return se.err
+		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if err := s.verify(data, expected); err != nil {
-			return nil, fmt.Errorf("%w: blob %s for %s: %v", blob.ErrCorruptBlob, expected, path, err)
+		if got != expected {
+			return fmt.Errorf("%w: blob %s for %s: content hash %s != expected %s", blob.ErrCorruptBlob, expected, path, got, expected)
 		}
-		return data, nil
+		return nil
 	case KindNow:
 		open, ok := s.now.Source(path)
 		if !ok {
-			return nil, fmt.Errorf("no content source for %s", path)
+			return fmt.Errorf("no content source for %s", path)
 		}
 		// The current workspace is live: a file can move, shrink, or vanish between
 		// the scan and this read. The scanner's verified opener surfaces that as a
@@ -371,38 +380,79 @@ func (s *ResolvedState) Content(path worktree.RelPath, expected hashing.ContentH
 		// one file to "unavailable" instead of aborting the whole comparison.
 		rc, err := open()
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %v", ErrContentChanged, path, err)
+			return fmt.Errorf("%w: %s: %v", ErrContentChanged, path, err)
 		}
 		defer func() { _ = rc.Close() }()
-		data, err := io.ReadAll(rc)
+		got, err := s.hashThrough(ctx, rc, sink)
+		if se := (sinkError{}); errors.As(err, &se) {
+			return se.err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return err
+		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %v", ErrContentChanged, path, err)
+			return fmt.Errorf("%w: %s: %v", ErrContentChanged, path, err)
 		}
-		if err := s.verify(data, expected); err != nil {
-			return nil, fmt.Errorf("%w: %s", ErrContentChanged, path)
+		if got != expected {
+			return fmt.Errorf("%w: %s", ErrContentChanged, path)
 		}
-		return data, nil
+		return nil
 	case KindRunObservation:
 		// A run observation stores only a manifest, never file content, so a content
 		// read is not available. Its regular entries are hash-only, so a change that
 		// needs this side is never byte-eligible and diff never reaches here in normal
 		// use; this is the loud backstop for any caller that does.
-		return nil, fmt.Errorf("%w: %s", ErrRunObservationNoContent, path)
+		return fmt.Errorf("%w: %s", ErrRunObservationNoContent, path)
 	default:
-		return nil, fmt.Errorf("unknown state kind %d", s.Kind)
+		return fmt.Errorf("unknown state kind %d", s.Kind)
 	}
 }
 
-// verify re-hashes data and checks it equals expected.
-func (s *ResolvedState) verify(data []byte, expected hashing.ContentHash) error {
-	got, err := s.hash.HashReader(bytes.NewReader(data))
-	if err != nil {
-		return err
+// hashThrough hashes every byte of r while copying it to sink, failing with ctx's
+// error at the first read after cancellation. A sink failure is returned as a
+// sinkError so callers keep their own read-error classification apart from it.
+func (s *ResolvedState) hashThrough(ctx context.Context, r io.Reader, sink io.Writer) (hashing.ContentHash, error) {
+	sw := &recordingWriter{w: sink}
+	got, err := s.hash.HashReader(io.TeeReader(ctxReader{ctx: ctx, r: r}, sw))
+	if sw.err != nil {
+		return hashing.ContentHash{}, sinkError{sw.err}
 	}
-	if got != expected {
-		return fmt.Errorf("content hash %s != expected %s", got, expected)
+	return got, err
+}
+
+// ctxReader fails every read once ctx is done, so a long content read stops at the
+// next read boundary.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
 	}
-	return nil
+	return c.r.Read(p)
+}
+
+// sinkError marks a ReadContent sink failure, as opposed to a failure reading the
+// content itself.
+type sinkError struct{ err error }
+
+func (e sinkError) Error() string { return e.err.Error() }
+func (e sinkError) Unwrap() error { return e.err }
+
+// recordingWriter remembers the first error of the writer it wraps.
+type recordingWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (r *recordingWriter) Write(p []byte) (int, error) {
+	n, err := r.w.Write(p)
+	if err != nil && r.err == nil {
+		r.err = err
+	}
+	return n, err
 }
 
 // ResolveRange resolves both sides of a range. Resolving left then right keeps

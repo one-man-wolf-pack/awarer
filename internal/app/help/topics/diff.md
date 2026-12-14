@@ -116,7 +116,9 @@ display name per row as human text, not an arbitrary-filename byte protocol; use
 
 Rename detection is on by default and is bounded: past its limit, comparison
 reports the pair as a delete plus an add rather than spending unbounded time.
-`--no-renames` turns it off explicitly.
+`--no-renames` turns it off explicitly. A rename pairs identical content, so it
+has no text diff, but a permission change recorded on the pair stays visible:
+`R run.sh -> bin/run.sh (mode 0644 -> 0755)`, with JSON `old_mode`/`new_mode`.
 
 ## Path filters
 

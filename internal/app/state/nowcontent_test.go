@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -76,12 +77,12 @@ func TestNowContentServesOrdinaryAndFollowedFiles(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s missing from the now scan", tc.path)
 		}
-		got, err := rs.Content(e.Path, e.Content)
-		if err != nil {
-			t.Fatalf("Content(%s): %v", tc.path, err)
+		var got strings.Builder
+		if err := rs.ReadContent(context.Background(), e.Path, e.Content, &got); err != nil {
+			t.Fatalf("ReadContent(%s): %v", tc.path, err)
 		}
-		if string(got) != tc.want {
-			t.Errorf("%s content = %q, want %q", tc.path, got, tc.want)
+		if got.String() != tc.want {
+			t.Errorf("%s content = %q, want %q", tc.path, got.String(), tc.want)
 		}
 	}
 }
@@ -99,14 +100,14 @@ func TestNowWithoutContentRetainsNothing(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s missing from the now scan", path)
 		}
-		_, err := rs.Content(e.Path, e.Content)
+		err := rs.ReadContent(context.Background(), e.Path, e.Content, io.Discard)
 		if err == nil {
 			t.Errorf("a content-free now resolution served content for %s; its scan retained a source it must not have", path)
 			continue
 		}
 		// Named, so an unrelated failure cannot stand in for the absence under test.
 		if !strings.Contains(err.Error(), "no content source") {
-			t.Errorf("Content(%s) err = %v, want it to report the absent content source", path, err)
+			t.Errorf("ReadContent(%s) err = %v, want it to report the absent content source", path, err)
 		}
 	}
 	if rs.TreeHash.IsZero() {

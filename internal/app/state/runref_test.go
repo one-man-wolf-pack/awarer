@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -76,8 +77,8 @@ func TestResolveRunObservation(t *testing.T) {
 	if st.Kind != KindRunObservation {
 		t.Errorf("kind = %v, want run-observation", st.Kind)
 	}
-	if _, err := st.Content(worktree.RelPath{}, hashing.ContentHash{}); !errors.Is(err, ErrRunObservationNoContent) {
-		t.Errorf("Content on a run observation = %v, want ErrRunObservationNoContent", err)
+	if err := st.ReadContent(context.Background(), worktree.RelPath{}, hashing.ContentHash{}, io.Discard); !errors.Is(err, ErrRunObservationNoContent) {
+		t.Errorf("ReadContent on a run observation = %v, want ErrRunObservationNoContent", err)
 	}
 	if rid, sel, _, _, ok := st.RunObservation(); !ok || sel != RunBefore || rid != id.String() {
 		t.Errorf("RunObservation() = %q %v %v", rid, sel, ok)

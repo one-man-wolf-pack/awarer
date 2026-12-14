@@ -105,8 +105,9 @@ type Change struct {
 	NewSymlink worktree.SymlinkTarget
 	// OldMode and NewMode are the regular-file permission bits (0o777) on each
 	// side; OldModeSet/NewModeSet report whether that side carries one (a present
-	// regular file). The explicit flags are needed because 0000 is valid
-	// permission bits, so a zero value cannot mean "absent". Mode is recorded
+	// regular file, including either end of a regular rename). The explicit flags
+	// are needed because 0000 is valid permission bits, so a zero value cannot mean
+	// "absent". Mode is recorded
 	// independently of ContentDiffAvailable, so a permission change stays visible
 	// even when the content also changed and a textual diff is shown.
 	OldMode    uint32
@@ -125,8 +126,9 @@ type Change struct {
 }
 
 // ModeChanged reports whether a regular file's permission bits changed between
-// the two states — both sides present, regular, and differing. It compares the
-// set flags, not zero values, so a change to or from 0000 is detected.
+// the two states — both sides carrying a recorded mode (a modified regular file or
+// a regular rename) and differing. It compares the set flags, not zero values, so
+// a change to or from 0000 is detected.
 func (c Change) ModeChanged() bool {
 	return c.OldModeSet && c.NewModeSet && c.OldMode != c.NewMode
 }
@@ -469,6 +471,14 @@ func detectRenames(changes []Change) []Change {
 			NewSize:    a.NewSize,
 			OldSymlink: d.OldSymlink,
 			NewSymlink: a.NewSymlink,
+			// The recorded permission bits of each paired entry, with their presence,
+			// carried from the delete and the add unchanged: a regular rename keeps a
+			// mode change visible, and a side without a recorded mode (a symlink)
+			// stays unset rather than reading as 0000.
+			OldMode:    d.OldMode,
+			NewMode:    a.NewMode,
+			OldModeSet: d.OldModeSet,
+			NewModeSet: a.NewModeSet,
 			// A conservative rename pairs identical content, so there is nothing to
 			// diff; rename metadata is shown without a content diff.
 			ContentDiffAvailable: false,
