@@ -166,14 +166,14 @@ type DoctorView struct {
 }
 
 // NewView projects a domain config into its string-rendered view. Slice fields
-// are cloned so the view is a fully independent DTO: mutating it can never
-// reach back into the source config's backing arrays.
+// are copied (an empty list as [], never null) so the view is a fully independent
+// DTO: mutating it can never reach back into the source config's backing arrays.
 func NewView(c config.Config) View {
 	return View{
 		Scope: ScopeView{
-			Include:                slices.Clone(c.Scope.Include),
-			ExtraExcludes:          slices.Clone(c.Scope.ExtraExcludes),
-			EffectiveExcludes:      c.HistoryScanScope().Exclude,
+			Include:                arrayOf(c.Scope.Include),
+			ExtraExcludes:          arrayOf(c.Scope.ExtraExcludes),
+			EffectiveExcludes:      arrayOf(c.HistoryScanScope().Exclude),
 			UseGitignore:           c.Scope.UseGitignore,
 			UseAwaignore:           c.Scope.UseAwaignore,
 			FollowSymlinks:         c.Scope.FollowSymlinks,
@@ -181,7 +181,7 @@ func NewView(c config.Config) View {
 			AllowSymlinkRootEscape: c.Scope.AllowSymlinkRootEscape,
 		},
 		History: HistoryView{
-			ExtraExcludes: slices.Clone(c.History.ExtraExcludes),
+			ExtraExcludes: arrayOf(c.History.ExtraExcludes),
 		},
 		Hashing: HashingView{
 			TrustMode:       c.Hashing.TrustMode.String(),
@@ -190,26 +190,26 @@ func NewView(c config.Config) View {
 		},
 		Checkpoint: CheckpointView{
 			StoreFileContents: c.Checkpoint.StoreFileContents,
-			HashOnlyPatterns:  append([]string{}, c.Checkpoint.HashOnlyPatterns...),
+			HashOnlyPatterns:  arrayOf(c.Checkpoint.HashOnlyPatterns),
 			DiffContext:       c.Checkpoint.DiffContext,
 			RenameDetection:   c.Checkpoint.RenameDetection,
 		},
 		Run: RunView{
-			DefaultScope:          slices.Clone(c.Run.DefaultScope),
-			ExtraExcludes:         slices.Clone(c.Run.ExtraExcludes),
-			EffectiveExcludes:     config.EffectiveRunExcludes(c.Scope.ExtraExcludes, c.Run.ExtraExcludes),
+			DefaultScope:          arrayOf(c.Run.DefaultScope),
+			ExtraExcludes:         arrayOf(c.Run.ExtraExcludes),
+			EffectiveExcludes:     arrayOf(config.EffectiveRunExcludes(c.Scope.ExtraExcludes, c.Run.ExtraExcludes)),
 			UseGitignore:          c.Run.UseGitignore,
 			UseAwaignore:          c.Run.UseAwaignore,
-			EnvAllowlist:          slices.Clone(c.Run.EnvAllowlist),
-			EffectiveEnvAllowlist: runcache.EffectiveEnvNames(runtime.GOOS, c.Run.EnvAllowlist),
+			EnvAllowlist:          arrayOf(c.Run.EnvAllowlist),
+			EffectiveEnvAllowlist: arrayOf(runcache.EffectiveEnvNames(runtime.GOOS, c.Run.EnvAllowlist)),
 			InjectedEnv:           injectedEnvAssignments(),
 			TTL:                   c.Run.TTL.String(),
 			MaxStdoutSize:         c.Run.MaxStdoutSize.String(),
 			MaxStderrSize:         c.Run.MaxStderrSize.String(),
 			CaptureOutput:         c.Run.CaptureOutput,
 			CacheFailedRuns:       c.Run.CacheFailedRuns,
-			ExtraEffectRoots:      slices.Clone(c.Run.WatchedEffectRoots),
-			EffectiveEffectRoots:  config.EffectiveEffectRoots(c.Run.WatchedEffectRoots),
+			ExtraEffectRoots:      arrayOf(c.Run.WatchedEffectRoots),
+			EffectiveEffectRoots:  arrayOf(config.EffectiveEffectRoots(c.Run.WatchedEffectRoots)),
 			Validation:            validationViews(c.Run.Validation),
 			RequiredEnv:           requiredEnvViews(c.Run.RequiredEnv),
 		},
@@ -232,6 +232,14 @@ func NewView(c config.Config) View {
 			Time: c.UI.Time.String(),
 		},
 	}
+}
+
+// arrayOf copies a list slot for the view. Every list slot of the view is a
+// required array, so an empty list projects as [] and never null; this happens here
+// at the projection boundary, leaving the config's own empty/absent values alone.
+// The copy also keeps the view independent of the source config's backing arrays.
+func arrayOf(items []string) []string {
+	return append([]string{}, items...)
 }
 
 // injectedEnvAssignments renders the fixed facts awa injects into an executed child in

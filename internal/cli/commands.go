@@ -1081,9 +1081,10 @@ type configShowDoc struct {
 // configLayerDocs lists the named config layers a file set carries, in precedence
 // order (shared, local, config). With onlyExisting it drops layers whose file is
 // absent, so `config validate` reports only the layers it actually checked while
-// `config path` lists every configured layer with its presence.
+// `config path` lists every configured layer with its presence. The result is never
+// nil: no active layer is the required empty array, not JSON null.
 func configLayerDocs(files configcmd.LayerFiles, onlyExisting bool) []configLayerDoc {
-	var out []configLayerDoc
+	out := []configLayerDoc{}
 	add := func(layer, path string) {
 		if path == "" {
 			return
