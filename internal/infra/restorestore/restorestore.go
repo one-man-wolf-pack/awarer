@@ -94,7 +94,25 @@ type Repo struct {
 	// leave the partial on-disk state behind, simulating a true crash a fresh
 	// process must classify.
 	fail func(stage failStage) error
+	// syncDir runs Publish's two required directory barriers — fsx.SyncDir in
+	// production, including that adapter's intentional no-op where a directory sync is
+	// unsupported. It is a field only so a same-package test can fail one named barrier
+	// after the state it guards really exists.
+	syncDir func(barrier syncBarrier, dir *os.File) error
 }
+
+// syncBarrier names one of Publish's required directory barriers.
+type syncBarrier string
+
+const (
+	// syncStaged flushes the staged record directory before it is renamed into place.
+	syncStaged syncBarrier = "staged"
+	// syncPublished flushes the restores directory after the record's rename.
+	syncPublished syncBarrier = "published"
+)
+
+// nativeSyncDir is the production barrier: the same platform sync for each barrier.
+func nativeSyncDir(_ syncBarrier, dir *os.File) error { return fsx.SyncDir(dir) }
 
 // failStage names a fault-injection point inside Publish. The constants are the
 // only stages the seam recognizes.
@@ -131,7 +149,7 @@ func New(layout paths.Layout, hasher hashing.Hasher) *Repo {
 		// a wiring bug, not a runtime condition.
 		panic(fmt.Sprintf("restorestore: restores dir not under root: %v", err))
 	}
-	return &Repo{root: layout.Root(), restoresRel: rel, hasher: hasher}
+	return &Repo{root: layout.Root(), restoresRel: rel, hasher: hasher, syncDir: nativeSyncDir}
 }
 
 var _ restore.RecoveryRepository = (*Repo)(nil)
@@ -228,7 +246,7 @@ func (r *Repo) Publish(ctx context.Context, build restore.RecoveryBuild, manifes
 	}
 	// Flush the staged directory's contents before it is published: not yet
 	// renamed, so a failure here just returns and the deferred cleanup removes it.
-	if err := fsx.SyncDir(stagingDir); err != nil {
+	if err := r.syncDir(syncStaged, stagingDir); err != nil {
 		return restore.RecoveryObservation{}, err
 	}
 	if err := r.checkFail(failAfterMetaBeforePublish, &crashed); err != nil {
@@ -253,7 +271,7 @@ func (r *Repo) Publish(ctx context.Context, build restore.RecoveryBuild, manifes
 		return restore.RecoveryObservation{}, err
 	}
 	committed = true
-	if err := fsx.SyncDir(restoresDir); err != nil {
+	if err := r.syncDir(syncPublished, restoresDir); err != nil {
 		// The record may not be durable, and apply is about to rely on it as the only
 		// undo evidence. Roll it back and fail rather than mutate the worktree behind
 		// an observation that a crash could erase.
