@@ -71,7 +71,7 @@ func TestReferenceCoversEveryImplementedKey(t *testing.T) {
 			if !keys[f.Key] {
 				t.Errorf("reference documents [%s].%s, which the decoder does not accept", s.Name, f.Key)
 			}
-			if f.Default == "" {
+			if f.Default.String() == "" {
 				t.Errorf("reference [%s].%s has an empty default", s.Name, f.Key)
 			}
 			if f.Type == "" || f.Summary == "" || f.WhenToChange == "" {
@@ -137,7 +137,11 @@ func TestConfigKeysMatchWireTags(t *testing.T) {
 // the bytes `awa help config` prints and `awa docs export` publishes — can
 // silently omit a documented setting.
 func TestTemplateAndHelpMentionEveryKey(t *testing.T) {
-	tmpl := configref.Template()
+	tmplBytes, err := Template()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := string(tmplBytes)
 	help := configref.MarkdownReference()
 	for _, s := range configref.Sections() {
 		if !strings.Contains(tmpl, "["+s.Name+"]") {

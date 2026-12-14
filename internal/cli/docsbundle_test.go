@@ -309,8 +309,8 @@ func TestGeneratedConfigurationReferenceMatchesModel(t *testing.T) {
 			if !strings.Contains(page, "`"+f.Key+"`") {
 				t.Errorf("configuration reference omits key [%s].%s", s.Name, f.Key)
 			}
-			if !strings.Contains(page, f.Default) {
-				t.Errorf("configuration reference omits the default %q of [%s].%s", f.Default, s.Name, f.Key)
+			if !strings.Contains(page, f.Default.String()) {
+				t.Errorf("configuration reference omits the default %q of [%s].%s", f.Default.String(), s.Name, f.Key)
 			}
 		}
 	}

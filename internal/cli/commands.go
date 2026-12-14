@@ -20,10 +20,10 @@ import (
 	"awarer/internal/app/status"
 	"awarer/internal/domain/compare"
 	domainconfig "awarer/internal/domain/config"
-	"awarer/internal/domain/configref"
 	"awarer/internal/domain/gitfresh"
 	"awarer/internal/domain/paths"
 	"awarer/internal/domain/perfdiag"
+	"awarer/internal/infra/configfile"
 	"awarer/internal/infra/gitmeta"
 	"awarer/internal/infra/projfs"
 	"awarer/internal/output"
@@ -1271,7 +1271,11 @@ func runConfigTemplate(w *output.Writer, inv invocation) error {
 	if len(args) > 0 {
 		return rejectExtra("config template", args[0])
 	}
-	w.Raw([]byte(configref.Template()))
+	data, err := configfile.Template()
+	if err != nil {
+		return genericErrorf("rendering config template: %v", err)
+	}
+	w.Raw(data)
 	return nil
 }
 
@@ -1313,7 +1317,10 @@ func runConfigInit(w *output.Writer, inv invocation) error {
 	// Publish atomically. Without --force, WriteNewFileAtomic makes "does not exist"
 	// and "create" one exclusive step, so an existing config is never clobbered by a
 	// check-then-write race; --force replaces in place.
-	data := []byte(configref.Template())
+	data, err := configfile.Template()
+	if err != nil {
+		return genericErrorf("rendering config template: %v", err)
+	}
 	write := projfs.WriteNewFileAtomic
 	if force {
 		write = projfs.WriteFileAtomic
