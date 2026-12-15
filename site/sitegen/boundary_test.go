@@ -155,6 +155,15 @@ func TestAssetsAreContentAddressed(t *testing.T) {
 	}
 }
 
+// TestStylesheetGatesTheToggleOnTheScriptMarker pins the stylesheet to the marker
+// the theme script sets from the same constant. If they drifted, the toggle would
+// stay hidden for every reader with script, or show as a dead control without.
+func TestStylesheetGatesTheToggleOnTheScriptMarker(t *testing.T) {
+	if gate := ":root:not([" + themeScriptMarker + "]) .theme-toggle"; !strings.Contains(string(styleCSS), gate) {
+		t.Errorf("the stylesheet does not hide the theme toggle until the script runs; want the rule %q", gate)
+	}
+}
+
 func TestTemplatesParse(t *testing.T) {
 	// ParseFS fails at run time, not at build time, and `go vet` does not read the
 	// templates at all — so parsing every one of them is the only thing that turns

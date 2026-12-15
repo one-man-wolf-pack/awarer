@@ -31,10 +31,15 @@ var markPNG []byte
 // toggle through one delegated listener, so it does not depend on the button
 // having been parsed yet. "system" is the absence of a stored choice, not a third
 // stored value, so clearing the preference genuinely returns to the OS setting.
+//
+// The toggle only works through this script, so the stylesheet shows it only once
+// the script has marked the root with themeScriptMarker. Without script a reader
+// keeps the system theme and sees no control that would do nothing.
 const themeBootstrap = `
 (function () {
   var root = document.documentElement;
   var KEY = "awarer-theme";
+  root.setAttribute("` + themeScriptMarker + `", "");
   function stored() {
     try { return localStorage.getItem(KEY); } catch (e) { return null; }
   }
@@ -62,6 +67,11 @@ const themeBootstrap = `
   document.addEventListener("DOMContentLoaded", label);
 })();
 `
+
+// themeScriptMarker is the root attribute the bootstrap sets and the stylesheet's
+// toggle rule requires; TestStylesheetGatesTheToggleOnTheScriptMarker keeps the two
+// spellings together.
+const themeScriptMarker = "data-theme-script"
 
 // asset is one static file published under a content-addressed name.
 type asset struct {

@@ -218,12 +218,16 @@ hr {
   white-space: nowrap;
 }
 
+/* The label shares the release label's colour and size, so the boundary is what
+ * identifies the button: it uses the muted text colour, not the decorative border
+ * tone. Hover strengthens it. Without the theme script the button would do
+ * nothing, so it stays hidden until the script marks the root. */
 .theme-toggle {
   font: inherit;
   font-size: 0.875rem;
   color: var(--fg-muted);
   background: var(--bg-raised);
-  border: 1px solid var(--border);
+  border: 1px solid var(--fg-muted);
   border-radius: var(--radius-sm);
   padding: 0.2rem 0.55rem;
   cursor: pointer;
@@ -231,7 +235,11 @@ hr {
 
 .theme-toggle:hover {
   color: var(--fg);
-  border-color: var(--border-strong);
+  border-color: var(--fg);
+}
+
+:root:not([data-theme-script]) .theme-toggle {
+  display: none;
 }
 
 /* Preview banner ---------------------------------------------------------- */
