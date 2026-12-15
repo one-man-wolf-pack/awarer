@@ -407,6 +407,22 @@ func TestManifestDescribesEveryPublishedDocument(t *testing.T) {
 	}
 }
 
+// TestBundleDocumentTitlesAreDistinct pins that no two published documents share a
+// title. The title is what a page heading, the browser tab, the navigation and
+// llms.txt show, so a shared one leaves a reader unable to tell, for example, the
+// authored exit-code guidance from the generated exit-code reference.
+func TestBundleDocumentTitlesAreDistinct(t *testing.T) {
+	owner := map[string]string{}
+	for _, doc := range mustBundle(t).Documents() {
+		slug := doc.Slug().String()
+		if prev, dup := owner[doc.Title()]; dup {
+			t.Errorf("documents %q and %q share the title %q", prev, slug, doc.Title())
+			continue
+		}
+		owner[doc.Title()] = slug
+	}
+}
+
 // TestBundleBodiesAreCanonicalMarkdown pins the shape every published document
 // keeps, generated ones included: LF newlines, one final newline, and exactly one
 // H1 that equals the manifest title. A site generator can rely on it, and a

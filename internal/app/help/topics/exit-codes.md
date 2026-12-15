@@ -1,4 +1,4 @@
-# awa exit codes
+# awa exit codes: meanings and diagnosis
 
 awa returns stable process exit codes so scripts and agents can branch on them:
 

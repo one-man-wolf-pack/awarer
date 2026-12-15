@@ -247,7 +247,7 @@ var catalogSpec = []entry{
 		aliases: []string{"machine", "scripting"},
 	},
 	{
-		slug: "exit-codes", title: "awa exit codes",
+		slug: "exit-codes", title: "awa exit codes: meanings and diagnosis",
 		summary: "stable process exit statuses 0–6 (plus 130 on interrupt)",
 		kind:    string(docbundle.KindTopic), file: "exit-codes.md", outPath: topicsDir + "/exit-codes.md",
 	},

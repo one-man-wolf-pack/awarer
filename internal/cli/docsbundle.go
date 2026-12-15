@@ -89,7 +89,7 @@ func buildDocsBundle() (docbundle.Bundle, error) {
 
 	exits, err := newGeneratedDocument(
 		"exit-code-reference",
-		"awa exit codes",
+		exitCodeReferenceTitle,
 		"the exact process-exit catalog and wrapped-child contract",
 		docbundle.KindReference,
 		docsExitCodesPath,

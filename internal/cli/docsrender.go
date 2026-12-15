@@ -35,6 +35,11 @@ const (
 	docsMachineRefPath    = docsReferenceDir + "/cli.json"
 )
 
+// exitCodeReferenceTitle names the generated exit-code page. Its manifest title and
+// its H1 both read it, so the two cannot drift; it is deliberately distinct from
+// the authored "exit-codes" topic, which carries the meanings and diagnosis.
+const exitCodeReferenceTitle = "awa exit code reference"
+
 // docsBuilder accumulates a Markdown document. It exists so every generated page
 // applies the same block spacing rules — exactly one blank line between blocks
 // and exactly one trailing newline — instead of each renderer tracking newlines.
@@ -411,7 +416,7 @@ func commandsAccepting(ref reference, id string) []string {
 // the separate "awa run" child passthrough, both from the typed model.
 func renderExitCodes(ref reference, topicPaths map[string]string) string {
 	var d docsBuilder
-	d.heading(1, "awa exit codes")
+	d.heading(1, exitCodeReferenceTitle)
 	d.para("The exact process-exit contract. Each code has a stable number and a stable machine name; the meanings and the diagnosis guidance live in the operational topic linked below.")
 
 	d.heading(2, "awa-owned exit statuses")
