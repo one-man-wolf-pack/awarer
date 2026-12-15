@@ -27,12 +27,16 @@ jobs:
       contents: write
     timeout-minutes: 90
     steps:
+      # The ref is the fully qualified tag: given a short name, the checkout action prefers
+      # a branch of that name over the tag, and the proof below would then fail the release
+      # instead of building it from the tag.
+      #
       # fetch-depth: 0 is required twice over: GoReleaser refuses to release unless HEAD
       # is exactly at a tag, and the ancestry proof below reads refs/remotes/origin/main,
       # which a shallow checkout does not create.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ github.event.release.tag_name }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -47,7 +51,12 @@ jobs:
         run: |
           set -euo pipefail
           : "${RELEASE_TAG:?the release event supplied no tag}"
-          printf '%s' "$RELEASE_TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || {
+          # grep accepts a value when any one of its lines matches, so a value spanning lines
+          # is refused before grep sees it.
+          case $RELEASE_TAG in
+            *$'\n'*) echo "the release tag spans more than one line"; exit 1 ;;
+          esac
+          printf '%s' "$RELEASE_TAG" | LC_ALL=C grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || {
             echo "$RELEASE_TAG is not a strict vMAJOR.MINOR.PATCH release tag"
             exit 1
           }
@@ -169,9 +178,11 @@ jobs:
     env:
       SITE_RELEASE: "1"
     steps:
+      # The fully qualified tag, as in the release job: a short name would let a branch of
+      # the same name supply the site source, and this job has no tag-to-commit proof.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ github.event.release.tag_name }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
