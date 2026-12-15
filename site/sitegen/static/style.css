@@ -125,12 +125,17 @@ code {
   padding: 0.05em 0.25em;
 }
 
+/* Long lines wrap instead of scrolling. WebKit gives a horizontally scrolling
+ * block no Tab stop, so its hidden text was unreachable from the keyboard; a
+ * wrapped block shows every character without adding a stop, and a soft wrap is
+ * not part of the copied text. */
 pre {
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.9rem 1rem;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 
@@ -429,7 +434,6 @@ h4 {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   padding: 0.9rem 1rem;
-  overflow-x: auto;
   line-height: 1.45;
   font-size: 0.875rem;
 }
