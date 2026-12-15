@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,6 +195,37 @@ func TestDocumentPageCarriesItsNavigationAndRewrittenLinks(t *testing.T) {
 				t.Errorf("%s publishes an export-relative link (%s)", route, unrewritten)
 			}
 		}
+	}
+}
+
+// navLabelRe matches the opening tag of each navigation landmark.
+var navLabelRe = regexp.MustCompile(`<nav\b[^>]*>`)
+
+// TestDocumentPageNamesEveryNavigationLandmark pins that the site, adjacent-document
+// and all-document navigation are each named, and named apart: an assistive
+// technology lists landmarks by name, and two unnamed or equal ones are
+// indistinguishable there.
+func TestDocumentPageNamesEveryNavigationLandmark(t *testing.T) {
+	docs := landingDocs(t)
+	got := mustBuild(t, docs, buildOptions{baseURL: testBaseURL(t)})
+	page := got[docRouteOf(docs[0].slug)]
+
+	tags := navLabelRe.FindAllString(page, -1)
+	if len(tags) != 3 {
+		t.Fatalf("document page has %d navigation landmarks, want 3: %q", len(tags), tags)
+	}
+	seen := make(map[string]bool, len(tags))
+	for _, tag := range tags {
+		_, rest, ok := strings.Cut(tag, `aria-label="`)
+		label, _, closed := strings.Cut(rest, `"`)
+		if !ok || !closed || label == "" {
+			t.Errorf("navigation landmark %s has no accessible name", tag)
+			continue
+		}
+		if seen[label] {
+			t.Errorf("two navigation landmarks share the name %q", label)
+		}
+		seen[label] = true
 	}
 }
 

@@ -37,7 +37,7 @@ address, purpose — is stated positively below and in discovery.go's artifacts.
 <header class="masthead">
   <div class="masthead-inner">
     <a class="brand" href="{{ .Site.HomeURL }}"><img src="{{ .Site.MarkURL }}" alt="" width="24" height="24">awarer</a>
-    <nav>
+    <nav aria-label="Site">
       <a href="{{ .Site.DocsURL }}"{{ if eq .Route .Site.DocsURL }} aria-current="page"{{ end }}>Documentation</a>
       <a href="{{ .Site.ReleasesURL }}">Releases</a>
       <a href="{{ .Site.SourceURL }}">Source</a>
