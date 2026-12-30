@@ -1,5 +1,73 @@
 # Changelog
 
+## [0.9.0](https://github.com/one-man-wolf-pack/awarer/compare/v0.8.0...v0.9.0) (2026-12-30)
+
+
+### Features
+
+* **run:** add --record-skip-effect-dir for record-only effect omissions ([fd02bb5](https://github.com/one-man-wolf-pack/awarer/commit/fd02bb5c9835c967863ee95daa782cca1b6cd444))
+
+
+### Bug Fixes
+
+* **blobstore:** report a failed shard sync after linking a blob ([7fa76e0](https://github.com/one-man-wolf-pack/awarer/commit/7fa76e040efffe905dd68f29ce8b114e81d4b9c3))
+* **checkpoint:** stop publication when interrupted after the scan ([6576b4c](https://github.com/one-man-wolf-pack/awarer/commit/6576b4ca1a4b3595069ed50971d4aefccf9b815f))
+* **cli:** make status follow-ups and usage errors actionable ([b8a18b7](https://github.com/one-man-wolf-pack/awarer/commit/b8a18b750f1cb7facf8853808985d565f5ddfff4))
+* **cli:** open the writer index under its lock and recover corruption ([e369b01](https://github.com/one-man-wolf-pack/awarer/commit/e369b012c600d630781012e229d51f0884d9064c))
+* **cli:** print restore actions that copy back as the same invocation ([d314909](https://github.com/one-man-wolf-pack/awarer/commit/d3149094e0fefae849191850efeda77a655e3e4e))
+* **cli:** visibly escape structured human evidence fields ([535373a](https://github.com/one-man-wolf-pack/awarer/commit/535373ac2a1d6d3f2265553591a9a51d6d0a896f))
+* **compare:** bound diff reads, stream summaries, keep rename modes ([b1af6e6](https://github.com/one-man-wolf-pack/awarer/commit/b1af6e6f6e360c9871b1fd76769f5940219f0df1))
+* **config:** encode empty required config arrays as [] ([1c37659](https://github.com/one-man-wolf-pack/awarer/commit/1c37659c43b799cadc082376a9c105a47ddcbcfa))
+* **config:** name rejected durations and TOML error locations ([79bc4cf](https://github.com/one-man-wolf-pack/awarer/commit/79bc4cf37bb0a0ca6514fc0bd11a3837196b9286))
+* **config:** render template defaults as typed, activatable TOML ([138a004](https://github.com/one-man-wolf-pack/awarer/commit/138a00450999ff29ee7ae86fb2cde41eef6ac6c1))
+* **docs:** give the exit-code guidance and reference distinct titles ([6fdee45](https://github.com/one-man-wolf-pack/awarer/commit/6fdee457f14fa5267a9fba586ac88616048b217f))
+* **evidence:** point unreadable evidence at a newer binary, not a reset ([68b4b98](https://github.com/one-man-wolf-pack/awarer/commit/68b4b988a4477602a58c76f1d3901ffa498b0e80))
+* **gc:** verify retained manifests before blob sweep ([f57c0b8](https://github.com/one-man-wolf-pack/awarer/commit/f57c0b8ee4b23196fe34fd955f95a3d4b01fa449))
+* **homebrew:** validate the whole tag and revision before rendering ([356a49d](https://github.com/one-man-wolf-pack/awarer/commit/356a49d17347b826a8ca55e7c73f0fee4570a601))
+* **liccheck:** read the prepared module cache and name its preparation ([169c331](https://github.com/one-man-wolf-pack/awarer/commit/169c3313809f4319ffe3b5969eb560763eadcca1))
+* **lockfile:** open a concurrently created exclusive lock on macOS ([a569071](https://github.com/one-man-wolf-pack/awarer/commit/a569071d6cec8d06452cac5757cf62bcf3f90d0f))
+* **lockfile:** recover dead Windows lock owners and stage tokens off the lock namespace ([0bcee98](https://github.com/one-man-wolf-pack/awarer/commit/0bcee9879b5203241029b21555b6474b7cffc48f))
+* **lockfile:** report an interrupted lock wait as an interruption ([9a315c3](https://github.com/one-man-wolf-pack/awarer/commit/9a315c3e9eb46fb14466de27e590aca0e3e32a77))
+* **output:** retain short payload writes and observe streamed delivery ([c73fe50](https://github.com/one-man-wolf-pack/awarer/commit/c73fe50fe21aff0be10372fe2270d4ebf1710994))
+* **process:** keep a started command's known outcome when its wait fails ([6772087](https://github.com/one-man-wolf-pack/awarer/commit/67720877e1cb45493d9341c50582d7855b7f309e))
+* **restore:** refuse known Windows destination obstacles in the shared plan ([16480c0](https://github.com/one-man-wolf-pack/awarer/commit/16480c023f2ab4d32c4560f82a9207d65a5eb5fd))
+* **run:** make run inspection and corrupt replay failures actionable ([5cc5599](https://github.com/one-man-wolf-pack/awarer/commit/5cc5599069ff026b5006c896b0fac7548c79bc2b))
+* **run:** report completed work when recording or output delivery fails ([bc2e125](https://github.com/one-man-wolf-pack/awarer/commit/bc2e12574aaaa01ed5ee22b6dcdb1ec2d7d7057f))
+* **site:** hide the script-only theme toggle and outline it legibly ([fd2ebe7](https://github.com/one-man-wolf-pack/awarer/commit/fd2ebe7f79af86e17bfd432001accd2b2a20ffd5))
+* **site:** name the header navigation landmark ([6343abe](https://github.com/one-man-wolf-pack/awarer/commit/6343abeb4bcf5183c90fbabc341432143d1c867a))
+* **site:** wrap long code lines instead of scrolling them ([d2aba85](https://github.com/one-man-wolf-pack/awarer/commit/d2aba856edec1ef0ff04ce69158afa0aa79686de))
+* **sqliteindex:** classify and recover a corrupt worktree index ([cb06199](https://github.com/one-man-wolf-pack/awarer/commit/cb06199a462903105fd4f1a0166d8f692e88eb48))
+* **worktree:** preserve literal Unix backslashes at the native boundary ([5c8d88d](https://github.com/one-man-wolf-pack/awarer/commit/5c8d88df5da4127026592e83517bccf23cd811f7))
+
+
+### Documentation
+
+* **help:** describe actual replay, upgrade and retention guarantees ([3d850a0](https://github.com/one-man-wolf-pack/awarer/commit/3d850a094bd770f0f75e4edab9d3683566ea773f))
+* **help:** describe native backslash and Windows name limits ([fdbb134](https://github.com/one-man-wolf-pack/awarer/commit/fdbb13462b8e39b9b65fd48ef1e4796405ecbbea))
+* **help:** document safe escaping in human evidence reports ([974a7f0](https://github.com/one-man-wolf-pack/awarer/commit/974a7f06a9040e994ba3f88008ce3cb2c90d883b))
+
+
+### Tests
+
+* **fsx:** witness exclusive publication preserves first bytes ([b90fede](https://github.com/one-man-wolf-pack/awarer/commit/b90fede90d8f1d9a16fe994e12c0cd60c09768ba))
+* **restore:** witness recovery barriers gate worktree mutation ([c02ee46](https://github.com/one-man-wolf-pack/awarer/commit/c02ee46357297d1b7461de49eb9d1aed30ceb0e2))
+* **restore:** witness the absence and revalidation guards at their owner ([0496db1](https://github.com/one-man-wolf-pack/awarer/commit/0496db16e684937b94d04053eeda178aaae68395))
+* **runcache:** witness key framing, sensitivity and canonical vectors ([6e6d381](https://github.com/one-man-wolf-pack/awarer/commit/6e6d38110fa399c4279dafd8601e3bd249bc0eaf))
+* **runstore:** retain v0.4.1 generation-2 run evidence ([6ee83eb](https://github.com/one-man-wolf-pack/awarer/commit/6ee83eb40c94281af86340d2e884e6392265aec2))
+* **run:** witness same-length payload tampering fails the digest ([b887643](https://github.com/one-man-wolf-pack/awarer/commit/b88764372f89add004cf2fcf69874c5eb2f4ccc7))
+* use platform env-key rules and stable restore journal identities ([e3d274c](https://github.com/one-man-wolf-pack/awarer/commit/e3d274c0569fdae1e35ca4402c13491a3ba1c19d))
+
+
+### Build System
+
+* prepare the module cache once per verification entrypoint ([8d2e924](https://github.com/one-man-wolf-pack/awarer/commit/8d2e924a4124a53aee664bb08e2c7a04b6e4dec3))
+
+
+### Continuous Integration
+
+* **release:** check out the release source by its fully qualified tag ([bf032d4](https://github.com/one-man-wolf-pack/awarer/commit/bf032d4a4d4c5bb2fdeeb43e688e860afeb6cfb8))
+* run platform and Linux core test evidence fresh with visible skips ([063ed2f](https://github.com/one-man-wolf-pack/awarer/commit/063ed2fd98c48162a1318d2904ed53fac6acd227))
+
 ## [0.8.0](https://github.com/one-man-wolf-pack/awarer/compare/v0.7.0...v0.8.0) (2026-11-29)
 
 
